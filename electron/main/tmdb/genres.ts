@@ -84,5 +84,3 @@ export function createGenreCache(options: GenreCacheOptions) {
     },
   };
 }
-
-export type GenreCache = ReturnType<typeof createGenreCache>;

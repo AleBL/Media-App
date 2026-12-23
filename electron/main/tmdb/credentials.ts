@@ -76,5 +76,3 @@ export function createCredentialStore(
     },
   };
 }
-
-export type CredentialStore = ReturnType<typeof createCredentialStore>;

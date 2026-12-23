@@ -30,6 +30,7 @@ import {
   createMemoryListCache,
   createWatched,
   requireUserAccess,
+  type UserAccess,
 } from '../../shared/tmdb/watched';
 import { createCredentialStore } from './tmdb/credentials';
 import { createGenreCache } from './tmdb/genres';
@@ -205,6 +206,10 @@ app.whenReady().then(async () => {
     },
   });
 
+  /** For what needs the user's own access token, such as their lists. */
+  const withUser = <T>(task: (user: UserAccess) => Promise<T>) =>
+    auth.withAccess((access) => task(requireUserAccess(access)));
+
   app.on('will-quit', () => auth.dispose());
 
   // Before the window opens, so it already knows who is signed in.
@@ -258,51 +263,25 @@ app.whenReady().then(async () => {
           tmdb.accountList(sessionId, account.id, request),
         ),
       recommendations: (request) =>
-        auth.withAccess((access) => {
-          const user = requireUserAccess(access);
-
-          return tmdb.recommendations(
-            user.accessToken,
-            user.accountObjectId,
-            request,
-          );
-        }),
+        withUser((user) =>
+          tmdb.recommendations(user.accessToken, user.accountObjectId, request),
+        ),
     },
     watched: {
       state: (title) =>
-        auth.withAccess((access) => {
-          const user = requireUserAccess(access);
-
-          return watched.state(user, listCache(user), title);
-        }),
+        withUser((user) => watched.state(user, listCache(user), title)),
       mark: (request) =>
-        auth
-          .withAccess((access) => {
-            const user = requireUserAccess(access);
-
-            return watched.mark(user, listCache(user), request);
-          })
-          .then(() => null),
+        withUser((user) => watched.mark(user, listCache(user), request)).then(
+          () => null,
+        ),
       list: (request) =>
-        auth.withAccess((access) => {
-          const user = requireUserAccess(access);
-
-          return watched.list(user, listCache(user), request);
-        }),
+        withUser((user) => watched.list(user, listCache(user), request)),
       progress: () =>
-        auth.withAccess((access) => {
-          const user = requireUserAccess(access);
-
-          return watched.progress(user, episodesListCache(user));
-        }),
+        withUser((user) => watched.progress(user, episodesListCache(user))),
       saveProgress: (request) =>
-        auth
-          .withAccess((access) => {
-            const user = requireUserAccess(access);
-
-            return watched.saveProgress(user, episodesListCache(user), request);
-          })
-          .then(() => null),
+        withUser((user) =>
+          watched.saveProgress(user, episodesListCache(user), request),
+        ).then(() => null),
     },
     credentials,
     auth,

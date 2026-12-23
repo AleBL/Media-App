@@ -133,6 +133,7 @@ interface RequestOptions {
   params?: Record<string, string | number>;
   method?: 'POST' | 'PUT' | 'DELETE';
   body?: Record<string, unknown>;
+  /** The default with `userToken`. */
   v4?: boolean;
   /** The user's v4 access token, used instead of the app credential. */
   userToken?: string;
@@ -143,66 +144,6 @@ type SearchBody = {
   results?: JsonObject[];
   total_pages?: number;
   total_results?: number;
-};
-
-type GenreBody = { genres?: Partial<Genre>[] };
-
-type CertificationsBody = { certifications?: Record<string, unknown> };
-
-type AccountBody = {
-  id?: unknown;
-  username?: unknown;
-  name?: unknown;
-  avatar?: { tmdb?: { avatar_path?: unknown } };
-};
-
-type DetailsBody = {
-  id?: unknown;
-  adult?: unknown;
-  title?: unknown;
-  name?: unknown;
-  original_title?: unknown;
-  original_name?: unknown;
-  tagline?: unknown;
-  overview?: unknown;
-  release_date?: unknown;
-  first_air_date?: unknown;
-  runtime?: unknown;
-  episode_run_time?: unknown;
-  last_episode_to_air?: JsonObject | null;
-  next_episode_to_air?: JsonObject | null;
-  seasons?: unknown;
-  number_of_seasons?: unknown;
-  number_of_episodes?: unknown;
-  genres?: unknown;
-  poster_path?: unknown;
-  backdrop_path?: unknown;
-  vote_average?: unknown;
-  vote_count?: unknown;
-  imdb_id?: unknown;
-  external_ids?: { imdb_id?: unknown } | null;
-  videos?: { results?: unknown } | null;
-  credits?: { cast?: unknown } | null;
-  'watch/providers'?: { results?: unknown } | null;
-  release_dates?: { results?: unknown } | null;
-  content_ratings?: { results?: unknown } | null;
-};
-
-type PersonBody = {
-  id?: unknown;
-  adult?: unknown;
-  name?: unknown;
-  known_for_department?: unknown;
-  biography?: unknown;
-  birthday?: unknown;
-  deathday?: unknown;
-  place_of_birth?: unknown;
-  profile_path?: unknown;
-  homepage?: unknown;
-  imdb_id?: unknown;
-  external_ids?: Record<string, unknown> | null;
-  translations?: { translations?: unknown } | null;
-  combined_credits?: { cast?: unknown; crew?: unknown } | null;
 };
 
 type JsonObject = Record<string, unknown>;
@@ -282,23 +223,17 @@ function invalidResponse(): never {
   throw new TmdbError('server', 200, 'Unreadable answer');
 }
 
-function toAccount(body: AccountBody): Account {
+function toAccount(body: JsonObject): Account {
   if (typeof body.id !== 'number' || typeof body.username !== 'string') {
     return invalidResponse();
   }
 
-  const account: Account = { id: body.id, username: body.username };
-  const avatarPath = body.avatar?.tmdb?.avatar_path;
-
-  if (typeof body.name === 'string' && body.name) {
-    account.name = body.name;
-  }
-
-  if (typeof avatarPath === 'string' && avatarPath) {
-    account.avatarPath = avatarPath;
-  }
-
-  return account;
+  return {
+    id: body.id,
+    username: body.username,
+    name: nonEmptyText(body.name),
+    avatarPath: nonEmptyText(objectOf(objectOf(body.avatar).tmdb).avatar_path),
+  };
 }
 
 // Only the fields the app uses reach the renderer.
@@ -327,6 +262,13 @@ const positiveNumber = (value: unknown) =>
 
 const toRating = (value: unknown) =>
   typeof value === 'number' && RATINGS.includes(value) ? value : undefined;
+
+const day = (value: unknown) =>
+  typeof value === 'string' && DATE.test(value) ? value : undefined;
+
+/** The value as an object, empty when it is not one. */
+const objectOf = (value: unknown) =>
+  (typeof value === 'object' && value !== null ? value : {}) as JsonObject;
 
 const objectArray = (value: unknown): JsonObject[] =>
   Array.isArray(value)
@@ -467,35 +409,25 @@ function toProviders(
 
 /** TMDB sends every country at once: this picks `region`. */
 function toWatch(results: unknown, region: string): WatchOptions | undefined {
-  const entry =
-    typeof results === 'object' &&
-    results !== null &&
-    Object.hasOwn(results, region)
-      ? (results as Record<string, unknown>)[region]
-      : undefined;
-
-  if (typeof entry !== 'object' || entry === null) {
-    return undefined;
-  }
-
-  const { link, flatrate, free, ads, rent, buy } = entry as JsonObject;
-  const options: WatchOptions = {
-    link:
-      typeof link === 'string' && link.startsWith(TMDB_WEBSITE)
-        ? link
-        : undefined,
+  const { link, flatrate, free, ads, rent, buy } = objectOf(
+    objectOf(results)[region],
+  );
+  const providers = {
     stream: toProviders([flatrate]),
     free: toProviders([free, ads]),
     rent: toProviders([rent]),
     buy: toProviders([buy]),
   };
-  const providerCount =
-    options.stream.length +
-    options.free.length +
-    options.rent.length +
-    options.buy.length;
 
-  return providerCount > 0 ? options : undefined;
+  return Object.values(providers).some((list) => list.length > 0)
+    ? {
+        link:
+          typeof link === 'string' && link.startsWith(TMDB_WEBSITE)
+            ? link
+            : undefined,
+        ...providers,
+      }
+    : undefined;
 }
 
 /** Where a fallback rating comes from: the country TMDB knows best. */
@@ -530,12 +462,12 @@ function releaseCertification(country: JsonObject): string | undefined {
 
 /** The rating in `region`, or else in the United States. */
 function toCertification(
-  body: DetailsBody,
+  body: JsonObject,
   movie: boolean,
   region: string,
 ): Certification | undefined {
   const countries = objectArray(
-    movie ? body.release_dates?.results : body.content_ratings?.results,
+    objectOf(movie ? body.release_dates : body.content_ratings).results,
   );
 
   for (const country of new Set([region, FALLBACK_COUNTRY])) {
@@ -552,17 +484,15 @@ function toCertification(
 }
 
 /** The genres with an id and a name, each once, named in the language. */
-function toGenres(genres: Partial<Genre>[], language: string): Genre[] {
+function toGenres(genres: unknown, language: string): Genre[] {
   const byId = new Map<number, Genre>();
 
-  for (const genre of genres) {
-    if (
-      typeof genre.id === 'number' &&
-      typeof genre.name === 'string' &&
-      genre.name &&
-      !byId.has(genre.id)
-    ) {
-      byId.set(genre.id, genreIn({ id: genre.id, name: genre.name }, language));
+  for (const genre of objectArray(genres)) {
+    const { id } = genre;
+    const name = nonEmptyText(genre.name);
+
+    if (typeof id === 'number' && name && !byId.has(id)) {
+      byId.set(id, genreIn({ id, name }, language));
     }
   }
 
@@ -572,11 +502,7 @@ function toGenres(genres: Partial<Genre>[], language: string): Genre[] {
 /** The services of a country, in the order JustWatch has them there. */
 function toRegionProviders(results: unknown, region: string) {
   return toProviders([results], (provider) => {
-    const priorities = provider.display_priorities;
-    const own =
-      typeof priorities === 'object' && priorities !== null
-        ? (priorities as JsonObject)[region]
-        : undefined;
+    const own = objectOf(provider.display_priorities)[region];
 
     // Those without an order there go last, in the order of every country.
     return typeof own === 'number' ? own : 1000 + displayPriority(provider);
@@ -584,9 +510,8 @@ function toRegionProviders(results: unknown, region: string) {
 }
 
 /** The age ratings of a country, the mildest first, without "NR". */
-function toAgeRatings(body: CertificationsBody, region: string): string[] {
-  const list = body.certifications?.[region];
-  const codes = objectArray(list)
+function toAgeRatings(body: JsonObject, region: string): string[] {
+  const codes = objectArray(objectOf(body.certifications)[region])
     .filter((rating) => typeof rating.order === 'number')
     .sort((a, b) => (a.order as number) - (b.order as number))
     .map((rating) => ratingCode(rating.certification))
@@ -612,7 +537,7 @@ function toLanguages(body: unknown): string[] {
 /** Today as YYYY-MM-DD, in UTC. */
 const today = () => new Date().toISOString().slice(0, 10);
 
-function toDetails(body: DetailsBody, request: DetailsRequest): MediaDetails {
+function toDetails(body: JsonObject, request: DetailsRequest): MediaDetails {
   const { type, language, region } = request;
   const movie = type === 'movie';
   const title = nonEmptyText(movie ? body.title : body.name);
@@ -629,7 +554,6 @@ function toDetails(body: DetailsBody, request: DetailsRequest): MediaDetails {
   const original = nonEmptyText(
     movie ? body.original_title : body.original_name,
   );
-  const date = nonEmptyText(movie ? body.release_date : body.first_air_date);
   const episodeRuntime = Array.isArray(body.episode_run_time)
     ? body.episode_run_time[0]
     : undefined;
@@ -642,29 +566,25 @@ function toDetails(body: DetailsBody, request: DetailsRequest): MediaDetails {
     originalTitle: original !== title ? original : undefined,
     tagline: nonEmptyText(body.tagline),
     overview: nonEmptyText(body.overview),
-    date: date && DATE.test(date) ? date : undefined,
+    date: day(movie ? body.release_date : body.first_air_date),
     runtime: movie
       ? positiveNumber(body.runtime)
       : (positiveNumber(episodeRuntime) ??
-        positiveNumber(body.last_episode_to_air?.runtime)),
+        positiveNumber(objectOf(body.last_episode_to_air).runtime)),
     seasons: movie ? undefined : positiveNumber(body.number_of_seasons),
     episodes: movie ? undefined : positiveNumber(body.number_of_episodes),
-    genres: objectArray(body.genres).flatMap((genre) =>
-      typeof genre.id === 'number' && nonEmptyText(genre.name)
-        ? [genreIn({ id: genre.id, name: genre.name as string }, language)]
-        : [],
-    ),
+    genres: toGenres(body.genres, language),
     posterPath: nonEmptyText(body.poster_path),
     backdropPath: nonEmptyText(body.backdrop_path),
     voteAverage: voteCount ? positiveNumber(body.vote_average) : undefined,
     voteCount,
     // Movies have it in the page itself, tv shows only in external_ids.
-    imdbId: [body.imdb_id, body.external_ids?.imdb_id].find(
+    imdbId: [body.imdb_id, objectOf(body.external_ids).imdb_id].find(
       (id): id is string => typeof id === 'string' && IMDB_ID.test(id),
     ),
-    trailer: pickTrailer(body.videos?.results, language),
-    cast: toCast(body.credits?.cast),
-    watch: toWatch(body['watch/providers']?.results, region),
+    trailer: pickTrailer(objectOf(body.videos).results, language),
+    cast: toCast(objectOf(body.credits).cast),
+    watch: toWatch(objectOf(body['watch/providers']).results, region),
     certification: toCertification(body, movie, region),
     ...(!movie && {
       seasonList: nonEmptyList(toSeasons(body.seasons)),
@@ -681,9 +601,6 @@ const count = (value: unknown) =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0
     ? value
     : undefined;
-
-const day = (value: unknown) =>
-  typeof value === 'string' && DATE.test(value) ? value : undefined;
 
 /** The seasons with episodes, in order, the specials (season 0) last. */
 function toSeasons(seasons: unknown): SeasonSummary[] {
@@ -707,13 +624,12 @@ function toSeasons(seasons: unknown): SeasonSummary[] {
     .sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
 }
 
-function toEpisodeSummary(
-  episode: JsonObject | null | undefined,
-): EpisodeSummary | undefined {
-  const season = count(episode?.season_number);
-  const number = count(episode?.episode_number);
+function toEpisodeSummary(value: unknown): EpisodeSummary | undefined {
+  const episode = objectOf(value);
+  const season = count(episode.season_number);
+  const number = count(episode.episode_number);
 
-  return episode && season !== undefined && number
+  return season !== undefined && number
     ? {
         season,
         number,
@@ -738,20 +654,15 @@ function toSeason(
     return invalidResponse();
   }
 
-  const inEnglish = (value: unknown) => {
-    const text = nonEmptyText(value)?.trim();
-
-    return text ? { text, language: 'en' } : undefined;
-  };
-  const overviewOf = (own: unknown, other: unknown) => {
+  const overviewOf = (own: unknown, inEnglish: unknown) => {
     const text = nonEmptyText(own)?.trim();
-    const fallback = text ? undefined : inEnglish(other);
+    const fallback = nonEmptyText(inEnglish)?.trim();
 
-    return text
-      ? { overview: text }
-      : fallback
-        ? { overview: fallback.text, overviewLanguage: fallback.language }
-        : {};
+    if (text) {
+      return { overview: text };
+    }
+
+    return fallback ? { overview: fallback, overviewLanguage: 'en' } : {};
   };
   const englishEpisodes = new Map(
     objectArray(english?.episodes).map((episode) => [
@@ -887,7 +798,7 @@ function departmentOrder(a: string, b: string) {
  * for pt-BR), or else in English, saying so.
  */
 function pickBiography(
-  body: PersonBody,
+  body: JsonObject,
   language: string,
 ): Pick<PersonDetails, 'biography' | 'biographyLanguage'> {
   const own = nonEmptyText(body.biography)?.trim();
@@ -897,19 +808,15 @@ function pickBiography(
   }
 
   const base = language.slice(0, 2);
-  const biographies = objectArray(body.translations?.translations).flatMap(
-    (entry) => {
-      const data = entry.data;
-      const text =
-        typeof data === 'object' && data !== null
-          ? nonEmptyText((data as JsonObject).biography)?.trim()
-          : undefined;
+  const biographies = objectArray(
+    objectOf(body.translations).translations,
+  ).flatMap((entry) => {
+    const text = nonEmptyText(objectOf(entry.data).biography)?.trim();
 
-      return text && typeof entry.iso_639_1 === 'string'
-        ? [{ language: entry.iso_639_1, country: entry.iso_3166_1, text }]
-        : [];
-    },
-  );
+    return text && typeof entry.iso_639_1 === 'string'
+      ? [{ language: entry.iso_639_1, country: entry.iso_3166_1, text }]
+      : [];
+  });
   const same = biographies.find((entry) => entry.language === base);
 
   if (same) {
@@ -938,8 +845,8 @@ function toHomepage(value: unknown): string | undefined {
   }
 }
 
-function toPersonLinks(body: PersonBody): PersonLinks {
-  const ids = body.external_ids ?? {};
+function toPersonLinks(body: JsonObject): PersonLinks {
+  const ids = objectOf(body.external_ids);
   const handle = (value: unknown) =>
     typeof value === 'string' && HANDLE.test(value) ? value : undefined;
 
@@ -955,7 +862,7 @@ function toPersonLinks(body: PersonBody): PersonLinks {
   };
 }
 
-function toPerson(body: PersonBody, language: string): PersonDetails {
+function toPerson(body: JsonObject, language: string): PersonDetails {
   const name = nonEmptyText(body.name);
 
   if (typeof body.id !== 'number' || !name) {
@@ -967,26 +874,24 @@ function toPerson(body: PersonBody, language: string): PersonDetails {
     throw new TmdbError('not-found', 404);
   }
 
-  const date = (value: unknown) =>
-    typeof value === 'string' && DATE.test(value) ? value : undefined;
-  const credits = body.combined_credits;
+  const credits = objectOf(body.combined_credits);
 
   return {
     id: body.id,
     name,
     department: nonEmptyText(body.known_for_department),
     ...pickBiography(body, language),
-    birthday: date(body.birthday),
-    deathday: date(body.deathday),
+    birthday: day(body.birthday),
+    deathday: day(body.deathday),
     placeOfBirth: nonEmptyText(body.place_of_birth),
     profilePath: nonEmptyText(body.profile_path),
     links: toPersonLinks(body),
-    cast: toCredits(credits?.cast, (credit) =>
+    cast: toCredits(credits.cast, (credit) =>
       nonEmptyText(credit.character)?.trim(),
     ).map(({ item, roles }) =>
       roles.length ? { ...item, character: roles.join(' / ') } : item,
     ),
-    crew: toCredits(credits?.crew, (credit) =>
+    crew: toCredits(credits.crew, (credit) =>
       nonEmptyText(credit.department)?.trim(),
     ).map(({ item, roles }) => ({
       ...item,
@@ -1008,17 +913,17 @@ export function createTmdbClient(options: TmdbClientOptions) {
   // one needs them on every page.
   const ageRatingLists = new Map<
     MediaType,
-    { savedAt: number; body: Promise<CertificationsBody> }
+    { savedAt: number; body: Promise<JsonObject> }
   >();
 
-  function ageRatingList(type: MediaType): Promise<CertificationsBody> {
+  function ageRatingList(type: MediaType): Promise<JsonObject> {
     const kept = ageRatingLists.get(type);
 
     if (kept && Date.now() - kept.savedAt < AGE_RATINGS_MAX_AGE_MS) {
       return kept.body;
     }
 
-    const body = request<CertificationsBody>(`/certification/${type}/list`);
+    const body = request<JsonObject>(`/certification/${type}/list`);
 
     ageRatingLists.set(type, { savedAt: Date.now(), body });
     // A failure is not kept: the next discovery asks again.
@@ -1033,7 +938,13 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
   async function request<T>(
     path: string,
-    { params = {}, method, body, v4 = false, userToken }: RequestOptions = {},
+    {
+      params = {},
+      method,
+      body,
+      userToken,
+      v4 = !!userToken,
+    }: RequestOptions = {},
   ): Promise<T> {
     const credential = userToken ?? options.getCredential();
 
@@ -1136,7 +1047,6 @@ export function createTmdbClient(options: TmdbClientOptions) {
     await request(`/list/${listId}/items`, {
       method: 'POST',
       body: { items: [{ media_type: type, media_id: id }] },
-      v4: true,
       userToken: accessToken,
     });
   }
@@ -1154,7 +1064,6 @@ export function createTmdbClient(options: TmdbClientOptions) {
     const body = await request<JsonObject>(`/list/${listId}/items`, {
       method: 'PUT',
       body: { items: [{ media_type: type, media_id: id, comment }] },
-      v4: true,
       userToken: accessToken,
     });
     const answer = objectArray(body.results).find(
@@ -1218,14 +1127,11 @@ export function createTmdbClient(options: TmdbClientOptions) {
     /** Movie and tv genres in one list, without repeated ids. */
     async genres(language: string): Promise<Genre[]> {
       const [movie, tv] = await Promise.all([
-        request<GenreBody>('/genre/movie/list', { params: { language } }),
-        request<GenreBody>('/genre/tv/list', { params: { language } }),
+        request<JsonObject>('/genre/movie/list', { params: { language } }),
+        request<JsonObject>('/genre/tv/list', { params: { language } }),
       ]);
 
-      return toGenres(
-        [...(movie.genres ?? []), ...(tv.genres ?? [])],
-        language,
-      );
+      return toGenres([movie.genres, tv.genres].flatMap(objectArray), language);
     },
 
     /**
@@ -1306,7 +1212,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       region,
     }: DiscoverFiltersRequest): Promise<DiscoverFilters> {
       const [genres, providers, ageRatings, languages] = await Promise.all([
-        request<GenreBody>(`/genre/${type}/list`, { params: { language } }),
+        request<JsonObject>(`/genre/${type}/list`, { params: { language } }),
         request<{ results?: unknown }>(`/watch/providers/${type}`, {
           params: { language, watch_region: region },
         }),
@@ -1315,7 +1221,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       ]);
 
       return {
-        genres: toGenres(genres.genres ?? [], language),
+        genres: toGenres(genres.genres, language),
         providers: toRegionProviders(providers.results, region),
         ageRatings: toAgeRatings(ageRatings, region),
         languages: toLanguages(languages),
@@ -1349,23 +1255,20 @@ export function createTmdbClient(options: TmdbClientOptions) {
         'en',
         'null',
       ]);
-      const body = await request<DetailsBody>(
-        `/${details.type}/${details.id}`,
-        {
-          params: {
-            language: details.language,
-            append_to_response: [
-              'credits',
-              'videos',
-              'watch/providers',
-              'external_ids',
-              // movies are rated per release, tv shows once per country
-              details.type === 'movie' ? 'release_dates' : 'content_ratings',
-            ].join(','),
-            include_video_language: [...videoLanguages].join(','),
-          },
+      const body = await request<JsonObject>(`/${details.type}/${details.id}`, {
+        params: {
+          language: details.language,
+          append_to_response: [
+            'credits',
+            'videos',
+            'watch/providers',
+            'external_ids',
+            // movies are rated per release, tv shows once per country
+            details.type === 'movie' ? 'release_dates' : 'content_ratings',
+          ].join(','),
+          include_video_language: [...videoLanguages].join(','),
         },
-      );
+      });
 
       return toDetails(body, details);
     },
@@ -1376,7 +1279,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
      * language asked for.
      */
     async person({ id, language }: PersonRequest): Promise<PersonDetails> {
-      const body = await request<PersonBody>(`/person/${id}`, {
+      const body = await request<JsonObject>(`/person/${id}`, {
         params: {
           language,
           append_to_response: 'combined_credits,external_ids,translations',
@@ -1495,16 +1398,11 @@ export function createTmdbClient(options: TmdbClientOptions) {
         return invalidResponse();
       }
 
-      // TMDB says `rated: false` when there is no rating.
-      const rated =
-        typeof body.rated === 'object' && body.rated !== null
-          ? toRating((body.rated as JsonObject).value)
-          : undefined;
-
       return {
         watchlist: body.watchlist,
         favorite: body.favorite,
-        rated: rated ?? null,
+        // TMDB says `rated: false` when there is no rating.
+        rated: toRating(objectOf(body.rated).value) ?? null,
       };
     },
 
@@ -1563,7 +1461,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     /** Fails with 401 when the session is over. */
     async account(sessionId: string): Promise<Account> {
       return toAccount(
-        await request<AccountBody>('/account', {
+        await request<JsonObject>('/account', {
           params: { session_id: sessionId },
         }),
       );
@@ -1582,7 +1480,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     ): Promise<MediaItem[]> {
       const body = await request<SearchBody>(
         `/account/${encodeURIComponent(accountObjectId)}/${type}/recommendations`,
-        { params: { page: 1, language }, v4: true, userToken: accessToken },
+        { params: { page: 1, language }, userToken: accessToken },
       );
 
       return (body.results ?? []).flatMap((item) => toTitles(item, type));
@@ -1595,7 +1493,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     ): Promise<{ lists: UserList[]; totalPages: number }> {
       const body = await request<SearchBody>(
         `/account/${encodeURIComponent(accountObjectId)}/lists`,
-        { params: { page }, v4: true, userToken: accessToken },
+        { params: { page }, userToken: accessToken },
       );
 
       return {
@@ -1604,11 +1502,8 @@ export function createTmdbClient(options: TmdbClientOptions) {
             ? [
                 {
                   id: list.id,
-                  name: typeof list.name === 'string' ? list.name : '',
-                  description:
-                    typeof list.description === 'string'
-                      ? list.description
-                      : '',
+                  name: nonEmptyText(list.name) ?? '',
+                  description: nonEmptyText(list.description) ?? '',
                 },
               ]
             : [],
@@ -1636,7 +1531,6 @@ export function createTmdbClient(options: TmdbClientOptions) {
           ...(country ? { iso_3166_1: country } : {}),
           public: false,
         },
-        v4: true,
         userToken: accessToken,
       });
 
@@ -1657,7 +1551,6 @@ export function createTmdbClient(options: TmdbClientOptions) {
           public: false,
           sort_by: 'original_order.desc',
         },
-        v4: true,
         userToken: accessToken,
       });
     },
@@ -1670,7 +1563,6 @@ export function createTmdbClient(options: TmdbClientOptions) {
       try {
         const body = await request<JsonObject>(`/list/${listId}/item_status`, {
           params: { media_id: id, media_type: type },
-          v4: true,
           userToken: accessToken,
         });
 
@@ -1712,12 +1604,9 @@ export function createTmdbClient(options: TmdbClientOptions) {
     ): Promise<{ items: ListComment[]; totalPages: number }> {
       const body = await request<SearchBody & { comments?: unknown }>(
         `/list/${listId}`,
-        { params: { page }, v4: true, userToken: accessToken },
+        { params: { page }, userToken: accessToken },
       );
-      const comments: JsonObject =
-        typeof body.comments === 'object' && body.comments !== null
-          ? (body.comments as JsonObject)
-          : {};
+      const comments = objectOf(body.comments);
 
       return {
         items: objectArray(body.results).flatMap((item) => {
@@ -1745,7 +1634,6 @@ export function createTmdbClient(options: TmdbClientOptions) {
       await request(`/list/${listId}/items`, {
         method: 'DELETE',
         body: { items: [{ media_type: type, media_id: id }] },
-        v4: true,
         userToken: accessToken,
       });
     },
@@ -1759,12 +1647,9 @@ export function createTmdbClient(options: TmdbClientOptions) {
     ): Promise<Paged<MediaItem>> {
       const body = await request<SearchBody & { comments?: unknown }>(
         `/list/${listId}`,
-        { params: { page, language }, v4: true, userToken: accessToken },
+        { params: { page, language }, userToken: accessToken },
       );
-      const comments: JsonObject =
-        typeof body.comments === 'object' && body.comments !== null
-          ? (body.comments as JsonObject)
-          : {};
+      const comments = objectOf(body.comments);
 
       return toPaged(body, page, (item) =>
         toTitles(item, item.media_type).map((title) => {

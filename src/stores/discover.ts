@@ -1,17 +1,20 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
-import {
-  TMDB_PAGE_SIZE,
-  type DiscoverFilters,
-  type DiscoverFiltersRequest,
-  type DiscoverRequest,
-  type MediaItem,
-  type Paged,
-  type Result,
-  type TmdbFailure,
+import { computed, reactive, ref, toRefs } from 'vue';
+import type {
+  DiscoverFilters,
+  DiscoverFiltersRequest,
+  DiscoverRequest,
+  MediaItem,
 } from '@shared/api';
 import { getApi } from '@/services/api';
-import { searchKey } from '@/util/media';
+import { safeCall } from '@/stores/account';
+import {
+  addNextPage,
+  emptyList,
+  hasMorePages,
+  showAnswer,
+  startLoading,
+} from '@/util/pagedList';
 
 /** A discovery without its page: the filters, the language and the country. */
 export type Discovery = Omit<DiscoverRequest, 'page'>;
@@ -19,44 +22,25 @@ export type Discovery = Omit<DiscoverRequest, 'page'>;
 const keyOf = (request: Discovery | DiscoverFiltersRequest) =>
   JSON.stringify(request);
 
-/** A thrown error, as a failure like the others. */
-const failed = (thrown: unknown) => ({
-  ok: false as const,
-  error: {
-    code: 'server' as const,
-    message: thrown instanceof Error ? thrown.message : String(thrown),
-  },
-});
-
 /**
  * The titles of the Explore page, page after page, and what its filters
  * offer. The pages stay while the filters do, so coming back from a title
  * finds them where the user left.
  */
 export const useDiscoverStore = defineStore('discover', () => {
-  const results = ref<MediaItem[]>([]);
-  const totalResults = ref(0);
-  const currentPage = ref(1);
-  const loading = ref(false);
-  const loadingMore = ref(false);
-  const moreFailed = ref(false);
-  const error = ref<TmdbFailure | null>(null);
+  const list = reactive(emptyList<MediaItem>());
+  const { page: currentPage, ...shown } = toRefs(list);
+  const hasMore = computed(() => hasMorePages(list));
   /** The discovery the results are of, once TMDB answered it. */
   const answered = ref<string | null>(null);
-  const hasMore = computed(
-    () => currentPage.value * TMDB_PAGE_SIZE < totalResults.value,
-  );
 
   let current: Discovery | null = null;
   let currentKey = '';
   // Ignores answers of an older discovery.
   let latestRequest = 0;
 
-  function ask(request: Discovery, page: number) {
-    return getApi()
-      .tmdb.discover({ ...request, page })
-      .catch(failed) as Promise<Result<Paged<MediaItem>>>;
-  }
+  const ask = (request: Discovery, page: number) =>
+    safeCall(() => getApi().tmdb.discover({ ...request, page }));
 
   /**
    * The first page of a discovery. The same one again keeps the pages
@@ -65,7 +49,7 @@ export const useDiscoverStore = defineStore('discover', () => {
   async function discover(request: Discovery) {
     const key = keyOf(request);
 
-    if (key === currentKey && (loading.value || answered.value === key)) {
+    if (key === currentKey && (list.loading || answered.value === key)) {
       return;
     }
 
@@ -73,11 +57,7 @@ export const useDiscoverStore = defineStore('discover', () => {
 
     current = request;
     currentKey = key;
-    loading.value = true;
-    error.value = null;
-    // A next page still on its way belongs to the discovery before.
-    loadingMore.value = false;
-    moreFailed.value = false;
+    startLoading(list);
 
     const answer = await ask(request, 1);
 
@@ -85,20 +65,8 @@ export const useDiscoverStore = defineStore('discover', () => {
       return;
     }
 
-    if (answer.ok) {
-      results.value = answer.data.results;
-      currentPage.value = answer.data.page;
-      totalResults.value = answer.data.totalResults;
-      answered.value = key;
-    } else {
-      results.value = [];
-      currentPage.value = 1;
-      totalResults.value = 0;
-      answered.value = null;
-      error.value = answer.error;
-    }
-
-    loading.value = false;
+    answered.value = answer.ok ? key : null;
+    showAnswer(list, answer);
   }
 
   /** Asks for the same discovery again, after a failure. */
@@ -111,37 +79,19 @@ export const useDiscoverStore = defineStore('discover', () => {
 
   /** The page after the last one shown, at the end of the results. */
   async function loadMore() {
-    if (!current || loading.value || loadingMore.value || !hasMore.value) {
+    const discovery = current;
+
+    if (!discovery) {
       return;
     }
 
     const id = latestRequest;
 
-    loadingMore.value = true;
-    moreFailed.value = false;
-
-    const answer = await ask(current, currentPage.value + 1);
-
-    if (id !== latestRequest) {
-      return;
-    }
-
-    loadingMore.value = false;
-
-    if (!answer.ok) {
-      moreFailed.value = true;
-      return;
-    }
-
-    // A title that moved between pages while scrolling shows once.
-    const shown = new Set(results.value.map(searchKey));
-
-    results.value = [
-      ...results.value,
-      ...answer.data.results.filter((item) => !shown.has(searchKey(item))),
-    ];
-    currentPage.value = answer.data.page;
-    totalResults.value = answer.data.totalResults;
+    await addNextPage(
+      list,
+      (page) => ask(discovery, page),
+      () => id === latestRequest,
+    );
   }
 
   // What the filters offer, by type, language and country.
@@ -164,9 +114,7 @@ export const useDiscoverStore = defineStore('discover', () => {
 
     if (!pending) {
       filtersFailed.value = filtersFailed.value.filter((one) => one !== key);
-      pending = getApi()
-        .tmdb.discoverFilters(request)
-        .catch(failed)
+      pending = safeCall(() => getApi().tmdb.discoverFilters(request))
         .then((answer) => {
           if (answer.ok) {
             filters.value = { ...filters.value, [key]: answer.data };
@@ -188,13 +136,8 @@ export const useDiscoverStore = defineStore('discover', () => {
     filtersFailed.value.includes(keyOf(request));
 
   return {
-    results,
-    totalResults,
+    ...shown,
     currentPage,
-    loading,
-    loadingMore,
-    moreFailed,
-    error,
     hasMore,
     discover,
     retry,

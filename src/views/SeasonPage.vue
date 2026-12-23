@@ -1,25 +1,24 @@
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
-  import { useRoute, useRouter } from 'vue-router';
+  import { useRoute } from 'vue-router';
   import { storeToRefs } from 'pinia';
   import type { Episode, WatchedEpisodes } from '@shared/api';
   import SeasonSwitcher from '@/components/Details/SeasonSwitcher.vue';
+  import AppBackButton from '@/components/ui/AppBackButton.vue';
   import AppButton from '@/components/ui/AppButton.vue';
   import AppFacts from '@/components/ui/AppFacts.vue';
   import AppImage from '@/components/ui/AppImage.vue';
   import AppLoadingBar from '@/components/ui/AppLoadingBar.vue';
+  import AppRequestError from '@/components/ui/AppRequestError.vue';
   import AppSkeleton from '@/components/ui/AppSkeleton.vue';
-  import AppState from '@/components/ui/AppState.vue';
   import AppToggleButton from '@/components/ui/AppToggleButton.vue';
-  import { isDesktop } from '@/services/api';
-  import { useCredentialsStore } from '@/stores/credentials';
   import { useDetailsStore } from '@/stores/details';
   import { useEpisodesStore } from '@/stores/episodes';
   import { useSeasonStore } from '@/stores/season';
   import { useSessionStore } from '@/stores/session';
   import { useToastsStore } from '@/stores/toasts';
   import { today, useWatchedStore } from '@/stores/watched';
-  import { accessProblem } from '@/util/access';
+  import { formatDay } from '@/util/day';
   import { posterUrl, stillUrl } from '@/util/images';
   import { airedCounts, upTo, watchedOf, withEpisodes } from '@/util/progress';
   import { useShowProgress } from '@/util/showProgress';
@@ -27,12 +26,9 @@
   const props = defineProps<{ id: number; season: number }>();
 
   const { t, locale } = useI18n();
-  const router = useRouter();
   const store = useSeasonStore();
   const show = useDetailsStore();
-  const credentials = useCredentialsStore();
   const { season: current, loading, error } = storeToRefs(store);
-  const desktop = isDesktop();
 
   // Asked again in the new language when it changes: TMDB translates the
   // names and the synopses.
@@ -70,51 +66,8 @@
     params: { type: 'tv', id: props.id },
   }));
 
-  const problem = computed(() =>
-    accessProblem(error.value?.code, desktop, credentials.hasKey),
-  );
-
-  const errorMessage = computed(() => {
-    if (error.value?.code === 'not-found') {
-      return 'season.notFound';
-    }
-
-    if (!problem.value) {
-      return 'season.error';
-    }
-
-    return problem.value === 'webUnavailable'
-      ? 'details.errorWebUnavailable'
-      : `access.${problem.value}`;
-  });
-
-  const canRetry = computed(
-    () => !problem.value && error.value?.code !== 'not-found',
-  );
-
-  // Back to where the user came from, usually the page of the show. A page
-  // opened by its address goes to the show.
-  function back() {
-    if (router.options.history.state.back) {
-      router.back();
-    } else {
-      void router.push(showPage.value);
-    }
-  }
-
   // The seasons of the show in its order, the specials last.
   const seasons = computed(() => showDetails.value?.seasonList ?? []);
-
-  // A day as TMDB sends it (YYYY-MM-DD), written the way of the language,
-  // read as UTC on both ends so no timezone moves it to another day.
-  function longDate(day: string) {
-    const [year, month, date] = day.split('-').map(Number);
-
-    return new Intl.DateTimeFormat(locale.value, {
-      dateStyle: 'long',
-      timeZone: 'UTC',
-    }).format(Date.UTC(year, month - 1, date));
-  }
 
   const facts = computed(() => {
     const value = current.value;
@@ -131,20 +84,21 @@
     ].filter((fact): fact is string => !!fact);
   });
 
+  const codeOf = (episode: Episode) =>
+    t('season.code', { season: props.season, episode: episode.number });
+
   // "S1 E2 · Cat's in the Bag...", or the number alone.
   const titleOf = (episode: Episode) =>
-    `${t('season.code', { season: props.season, episode: episode.number })} · ${
+    `${codeOf(episode)} · ${
       episode.name ?? t('season.episode', { n: episode.number })
     }`;
 
   function aboutEpisode(episode: Episode) {
+    const date = episode.airDate && formatDay(episode.airDate, locale.value);
     const coming = episode.airDate && episode.airDate > today();
 
     return [
-      episode.airDate &&
-        (coming
-          ? t('season.premieres', { date: longDate(episode.airDate) })
-          : longDate(episode.airDate)),
+      date && coming ? t('season.premieres', { date }) : date,
       episode.runtime && t('details.minutes', { minutes: episode.runtime }),
     ].filter((part): part is string => !!part);
   }
@@ -208,9 +162,6 @@
 
   const changesUpTo = (episode: Episode) =>
     !seasonsBeforeDone.value || episode.number >= firstMissing.value;
-
-  const codeOf = (episode: Episode) =>
-    t('season.code', { season: props.season, episode: episode.number });
 
   const seasonName = computed(
     () => current.value?.name || t('season.number', { n: props.season }),
@@ -296,45 +247,26 @@
 <template>
   <div class="pb-10">
     <div class="page my-4">
-      <AppButton
-        :label="showDetails?.title ?? t('details.back')"
+      <AppBackButton
+        :fallback="showPage"
+        :label="showDetails?.title"
         :aria-label="
           showDetails
             ? t('season.backTo', { show: showDetails.title })
             : undefined
         "
-        icon="pi pi-arrow-left"
-        severity="ghost"
-        class="-ml-3"
-        @click="back"
       />
     </div>
 
-    <AppState
+    <AppRequestError
       v-if="error"
-      tone="error"
-      :icon="
-        error.code === 'not-found'
-          ? 'pi pi-question-circle'
-          : 'pi pi-exclamation-triangle'
-      "
+      :error="error"
+      failed="season.error"
+      not-found="season.notFound"
+      @retry="store.load(id, props.season)"
     >
-      {{ t(errorMessage) }}
-      <template #actions>
-        <RouterLink v-if="problem && desktop" :to="{ name: 'settings' }">
-          {{ t('access.openSettings') }}
-        </RouterLink>
-        <AppButton
-          v-else-if="canRetry"
-          :label="t('details.tryAgain')"
-          icon="pi pi-refresh"
-          @click="store.load(id, props.season)"
-        />
-        <RouterLink v-else :to="showPage">
-          {{ t('season.toShow') }}
-        </RouterLink>
-      </template>
-    </AppState>
+      <RouterLink :to="showPage">{{ t('season.toShow') }}</RouterLink>
+    </AppRequestError>
 
     <!-- The shape of the page until it comes; the text is for screen
          readers. -->

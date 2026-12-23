@@ -1,17 +1,12 @@
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
-import {
-  TMDB_PAGE_SIZE,
-  type MediaItem,
-  type Result,
-  type TitleRequest,
-  type TmdbFailure,
-} from '@shared/api';
+import type { MediaItem, Result, TitleRequest, TmdbFailure } from '@shared/api';
 import i18n from '@/plugins/i18n';
 import { getApi } from '@/services/api';
 import { safeCall } from '@/stores/account';
 import { useSessionStore } from '@/stores/session';
-import { searchKey, titleKey } from '@/util/media';
+import { titleKey } from '@/util/media';
+import { addNextPage, reloadPages } from '@/util/pagedList';
 
 /** The user's local day, YYYY-MM-DD. */
 export function today(now = new Date()) {
@@ -44,11 +39,6 @@ const emptyView = (): WatchedView => ({
   loadingMore: false,
   moreFailed: false,
 });
-
-/** Each title once, as a title can move from one page to the next. */
-const unique = (items: MediaItem[]) => [
-  ...new Map(items.map((item) => [searchKey(item), item])).values(),
-];
 
 /**
  * The watched titles (shared/tmdb/watched.ts). A mark shows at once and is
@@ -161,82 +151,15 @@ export const useWatchedStore = defineStore('watched', () => {
   /** The pages shown, asked again, so coming back finds them all. */
   async function loadPage(): Promise<void> {
     const request = ++latestRequest;
-    const current = view.value;
-    const pages = Math.max(1, current.page);
 
-    current.loading = true;
-    current.error = null;
-    current.loadingMore = false;
-    current.moreFailed = false;
-
-    const answers = await Promise.all(
-      Array.from({ length: pages }, (_, index) => ask(index + 1)),
-    );
-
-    if (request !== latestRequest) {
-      return;
-    }
-
-    const failure = answers.find((answer) => !answer.ok);
-
-    if (failure && !failure.ok) {
-      current.loading = false;
-      current.error = failure.error;
-
-      return;
-    }
-
-    const found = answers.flatMap((answer) => (answer.ok ? [answer.data] : []));
-    const { totalResults } = found[0];
-    // Titles unmarked elsewhere: fewer pages than before.
-    const lastPage = Math.max(1, Math.ceil(totalResults / TMDB_PAGE_SIZE));
-    const kept = found.slice(0, lastPage);
-
-    Object.assign(current, {
-      page: kept.length,
-      results: unique(kept.flatMap((answer) => answer.results)),
-      totalResults,
-      loading: false,
-      loaded: true,
-    });
+    await reloadPages(view.value, ask, () => request === latestRequest);
   }
 
   /** The page after the ones shown, at the end. */
   async function loadMore(): Promise<void> {
-    const current = view.value;
-
-    if (
-      current.loading ||
-      current.loadingMore ||
-      current.page * TMDB_PAGE_SIZE >= current.totalResults
-    ) {
-      return;
-    }
-
     const request = latestRequest;
 
-    current.loadingMore = true;
-    current.moreFailed = false;
-
-    const answer = await ask(current.page + 1);
-
-    if (request !== latestRequest) {
-      return;
-    }
-
-    current.loadingMore = false;
-
-    if (!answer.ok) {
-      current.moreFailed = true;
-
-      return;
-    }
-
-    Object.assign(current, {
-      page: answer.data.page,
-      results: unique([...current.results, ...answer.data.results]),
-      totalResults: answer.data.totalResults,
-    });
+    await addNextPage(view.value, ask, () => request === latestRequest);
   }
 
   return {

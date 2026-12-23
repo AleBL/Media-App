@@ -65,6 +65,19 @@ export function parseRegion(value: unknown): string | null {
   return typeof value === 'string' && REGION.test(value) ? value : null;
 }
 
+/** What was sent, by field: none when it is not an object. */
+const fieldsOf = (value: unknown) =>
+  (typeof value === 'object' && value !== null ? value : {}) as Record<
+    string,
+    unknown
+  >;
+
+const isWhole = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= min &&
+  value <= max;
+
 const LISTS: readonly MediaList[] = [
   'trending',
   'trending-movies',
@@ -75,11 +88,7 @@ const LISTS: readonly MediaList[] = [
 ];
 
 export function parseListRequest(value: unknown): ListRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { list, language, region } = value as Record<string, unknown>;
+  const { list, language, region } = fieldsOf(value);
   const locale = parseLanguage(language);
   const country = region === undefined ? undefined : parseRegion(region);
 
@@ -95,50 +104,26 @@ export function parseListRequest(value: unknown): ListRequest | null {
 }
 
 export function parseDetailsRequest(value: unknown): DetailsRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { type, id, language, region } = value as Record<string, unknown>;
+  const { type, id, language, region } = fieldsOf(value);
   const locale = parseLanguage(language);
   const country = parseRegion(region);
 
-  if (
-    (type !== 'movie' && type !== 'tv') ||
-    typeof id !== 'number' ||
-    !Number.isInteger(id) ||
-    id < 1 ||
-    id > MAX_ID ||
-    locale === null ||
-    country === null
-  ) {
-    return null;
-  }
-
-  return { type, id, language: locale, region: country };
+  return isMediaType(type) && isId(id) && locale !== null && country !== null
+    ? { type, id, language: locale, region: country }
+    : null;
 }
 
 const SEARCH_TYPES: readonly SearchType[] = ['movie', 'tv', 'multi'];
 
 const isYear = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= MIN_YEAR &&
-  value <= MAX_YEAR;
+  isWhole(value, MIN_YEAR, MAX_YEAR);
 
 /** Missing, or what `check` takes. */
 const absentOr = <T>(value: unknown, check: (value: unknown) => value is T) =>
   value === undefined || check(value);
 
 export function parseSearchRequest(value: unknown): SearchRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { type, query, page, language, year } = value as Record<
-    string,
-    unknown
-  >;
+  const { type, query, page, language, year } = fieldsOf(value);
   const text = typeof query === 'string' ? query.trim() : '';
   const locale = parseLanguage(language);
 
@@ -146,10 +131,7 @@ export function parseSearchRequest(value: unknown): SearchRequest | null {
     !SEARCH_TYPES.includes(type as SearchType) ||
     text.length === 0 ||
     text.length > MAX_QUERY_LENGTH ||
-    typeof page !== 'number' ||
-    !Number.isInteger(page) ||
-    page < 1 ||
-    page > TMDB_MAX_PAGES ||
+    !isPage(page) ||
     locale === null ||
     !absentOr(year, isYear)
   ) {
@@ -169,17 +151,10 @@ export function parseSearchRequest(value: unknown): SearchRequest | null {
 const isMediaType = (value: unknown): value is MediaType =>
   value === 'movie' || value === 'tv';
 
-const isId = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= 1 &&
-  value <= MAX_ID;
+const isId = (value: unknown): value is number => isWhole(value, 1, MAX_ID);
 
 const isPage = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= 1 &&
-  value <= TMDB_MAX_PAGES;
+  isWhole(value, 1, TMDB_MAX_PAGES);
 
 const ACCOUNT_LISTS: readonly AccountList[] = ['watchlist', 'favorite'];
 
@@ -191,11 +166,7 @@ const isTitleList = (value: unknown): value is TitleList =>
 
 /** A movie or tv show, by its id. */
 export function parseTitleRequest(value: unknown): TitleRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { type, id } = value as Record<string, unknown>;
+  const { type, id } = fieldsOf(value);
 
   return isMediaType(type) && isId(id) ? { type, id } : null;
 }
@@ -211,11 +182,7 @@ function parseIds(value: unknown, max: number): number[] | null {
     : null;
 }
 
-const isMinRating = (value: unknown): value is number =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= 1 &&
-  value <= 9;
+const isMinRating = (value: unknown): value is number => isWhole(value, 1, 9);
 
 const isLanguageCode = (value: unknown): value is string =>
   typeof value === 'string' && LANGUAGE_CODE.test(value);
@@ -224,11 +191,7 @@ const isAgeRating = (value: unknown): value is string =>
   typeof value === 'string' && AGE_RATING.test(value);
 
 export function parseDiscoverRequest(value: unknown): DiscoverRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const fields = value as Record<string, unknown>;
+  const fields = fieldsOf(value);
   const { type, page, sort, fromYear, toYear, minRating } = fields;
   const { originalLanguage, ageRating } = fields;
   const language = parseLanguage(fields.language);
@@ -273,11 +236,7 @@ export function parseDiscoverRequest(value: unknown): DiscoverRequest | null {
 export function parseDiscoverFiltersRequest(
   value: unknown,
 ): DiscoverFiltersRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { type, language, region } = value as Record<string, unknown>;
+  const { type, language, region } = fieldsOf(value);
   const locale = parseLanguage(language);
   const country = parseRegion(region);
 
@@ -291,30 +250,17 @@ const MAX_SEASON = 1000;
 
 /** A season of a tv show, by the show and its number. */
 export function parseSeasonRequest(value: unknown): SeasonRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { id, season, language } = value as Record<string, unknown>;
+  const { id, season, language } = fieldsOf(value);
   const locale = parseLanguage(language);
 
-  return isId(id) &&
-    typeof season === 'number' &&
-    Number.isInteger(season) &&
-    season >= 0 &&
-    season <= MAX_SEASON &&
-    locale !== null
+  return isId(id) && isWhole(season, 0, MAX_SEASON) && locale !== null
     ? { id, season, language: locale }
     : null;
 }
 
 /** A person, by their id. */
 export function parsePersonRequest(value: unknown): PersonRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { id, language } = value as Record<string, unknown>;
+  const { id, language } = fieldsOf(value);
   const locale = parseLanguage(language);
 
   return isId(id) && locale !== null ? { id, language: locale } : null;
@@ -327,7 +273,7 @@ export function parseMarkRequest(value: unknown): MarkRequest | null {
     return null;
   }
 
-  const { list, value: inList } = value as Record<string, unknown>;
+  const { list, value: inList } = fieldsOf(value);
 
   return isAccountList(list) && typeof inList === 'boolean'
     ? { ...title, list, value: inList }
@@ -352,7 +298,7 @@ export function parseWatchedRequest(value: unknown): WatchedRequest | null {
     return null;
   }
 
-  const { value: watched, date, language } = value as Record<string, unknown>;
+  const { value: watched, date, language } = fieldsOf(value);
   const locale = parseLanguage(language);
 
   return typeof watched === 'boolean' && isDay(date) && locale
@@ -376,10 +322,7 @@ function parseWatchedEpisodes(value: unknown): WatchedEpisodes | null {
       !/^\d{1,4}$/.test(key) ||
       season > MAX_SEASON ||
       !Array.isArray(episodes) ||
-      !episodes.every(
-        (episode) =>
-          Number.isInteger(episode) && episode >= 1 && episode <= MAX_EPISODE,
-      )
+      !episodes.every((episode) => isWhole(episode, 1, MAX_EPISODE))
     ) {
       return null;
     }
@@ -437,11 +380,7 @@ export function parseProgressRequest(value: unknown): ProgressRequest | null {
 export function parseWatchedListRequest(
   value: unknown,
 ): WatchedListRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { page, language } = value as Record<string, unknown>;
+  const { page, language } = fieldsOf(value);
   const locale = parseLanguage(language);
 
   return isPage(page) && locale ? { page, language: locale } : null;
@@ -450,11 +389,7 @@ export function parseWatchedListRequest(
 export function parseRecommendationsRequest(
   value: unknown,
 ): RecommendationsRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { type, language } = value as Record<string, unknown>;
+  const { type, language } = fieldsOf(value);
   const locale = parseLanguage(language);
 
   return isMediaType(type) && locale ? { type, language: locale } : null;
@@ -468,7 +403,7 @@ export function parseRateRequest(value: unknown): RateRequest | null {
     return null;
   }
 
-  const { value: rating } = value as Record<string, unknown>;
+  const { value: rating } = fieldsOf(value);
 
   return rating === null ||
     (typeof rating === 'number' && RATINGS.includes(rating))
@@ -479,11 +414,7 @@ export function parseRateRequest(value: unknown): RateRequest | null {
 export function parseAccountListRequest(
   value: unknown,
 ): AccountListRequest | null {
-  if (typeof value !== 'object' || value === null) {
-    return null;
-  }
-
-  const { list, type, page, language } = value as Record<string, unknown>;
+  const { list, type, page, language } = fieldsOf(value);
   const locale = parseLanguage(language);
 
   return isTitleList(list) && isMediaType(type) && isPage(page) && locale

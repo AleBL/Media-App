@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { computed, watch } from 'vue';
-  import { useRoute, useRouter } from 'vue-router';
-  import { TMDB_PAGE_SIZE, type TitleList } from '@shared/api';
+  import type { TitleList } from '@shared/api';
   import AppButton from '@/components/ui/AppButton.vue';
   import AppLoadingBar from '@/components/ui/AppLoadingBar.vue';
   import AppLoadMore from '@/components/ui/AppLoadMore.vue';
@@ -11,23 +10,16 @@
   import CardGridSkeleton from '@/components/Cards/CardGridSkeleton.vue';
   import CardViewPicker from '@/components/Cards/CardViewPicker.vue';
   import { useAccountListsStore } from '@/stores/accountLists';
-  import { useGenresStore } from '@/stores/genres';
-  import { useSessionStore } from '@/stores/session';
+  import { useAccountPage } from '@/util/accountPage';
   import { MEDIA_TYPES } from '@/util/constants';
+  import { hasMorePages } from '@/util/pagedList';
 
   const props = defineProps<{ list: TitleList }>();
 
   const { t, locale } = useI18n();
-  const route = useRoute();
-  const router = useRouter();
   const lists = useAccountListsStore();
-  const genres = useGenresStore();
-  const session = useSessionStore();
 
   const view = computed(() => lists.views[props.list]);
-  const hasMore = computed(
-    () => view.value.page * TMDB_PAGE_SIZE < view.value.totalResults,
-  );
   const TEXTS: Record<
     TitleList,
     { heading: string; empty: string; icon: string }
@@ -48,9 +40,7 @@
       icon: 'pi pi-star',
     },
   };
-  const heading = computed(() => TEXTS[props.list].heading);
-  const empty = computed(() => TEXTS[props.list].empty);
-  const icon = computed(() => TEXTS[props.list].icon);
+  const texts = computed(() => TEXTS[props.list]);
 
   const TYPES = [
     { value: MEDIA_TYPES.MOVIE, label: 'lists.movies' },
@@ -73,26 +63,13 @@
     immediate: true,
   });
 
-  watch([locale, () => view.value.results], () => genres.load(locale.value), {
-    immediate: true,
-  });
-
-  // Signed out here, in this window or because TMDB ended the session: to
-  // the sign in, which comes back here.
-  watch(
-    () => session.account,
-    (account) => {
-      if (!account) {
-        router.replace({ name: 'account', query: { next: route.fullPath } });
-      }
-    },
-  );
+  useAccountPage(() => view.value.results);
 </script>
 
 <template>
   <div class="pb-6">
     <div class="my-5 text-center">
-      <h1 class="mb-3 text-2xl">{{ t(heading) }}</h1>
+      <h1 class="mb-3 text-2xl">{{ t(texts.heading) }}</h1>
     </div>
 
     <div class="mb-2 flex justify-center">
@@ -132,13 +109,13 @@
       <AppLoadMore
         :loading="view.loadingMore"
         :failed="view.moreFailed"
-        :has-more="hasMore"
+        :has-more="hasMorePages(view)"
         @more="lists.loadMore(list)"
       />
     </div>
 
-    <AppState v-else-if="view.loaded && !view.loading" :icon="icon">
-      {{ t(empty) }}
+    <AppState v-else-if="view.loaded && !view.loading" :icon="texts.icon">
+      {{ t(texts.empty) }}
     </AppState>
 
     <!-- The shape of the list until it comes; the text is for screen

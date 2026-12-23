@@ -1,49 +1,23 @@
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
-import {
-  TMDB_PAGE_SIZE,
-  type MediaItem,
-  type MediaType,
-  type TitleList,
-  type TmdbFailure,
-} from '@shared/api';
+import type { MediaType, TitleList, TmdbFailure } from '@shared/api';
 import i18n from '@/plugins/i18n';
 import { getApi } from '@/services/api';
 import { safeCall } from '@/stores/account';
 import { useSessionStore } from '@/stores/session';
+import {
+  addNextPage,
+  emptyList,
+  reloadPages,
+  type PagedList,
+} from '@/util/pagedList';
 
 /** The movies or the tv shows of a list, the pages shown so far. */
-export interface ListView {
+export interface ListView extends PagedList {
   type: MediaType;
-  /** The last page shown: they all are, one after the other. */
-  page: number;
-  results: MediaItem[];
-  totalResults: number;
-  loading: boolean;
-  /** TMDB answered at least once for this type. */
-  loaded: boolean;
-  error: TmdbFailure | null;
-  /** The next page, added at the end. */
-  loadingMore: boolean;
-  moreFailed: boolean;
 }
 
-const emptyView = (): ListView => ({
-  type: 'movie',
-  page: 1,
-  results: [],
-  totalResults: 0,
-  loading: false,
-  loaded: false,
-  error: null,
-  loadingMore: false,
-  moreFailed: false,
-});
-
-/** Each title once, as a title can move from one page to the next. */
-const unique = (items: MediaItem[]) => [
-  ...new Map(items.map((item) => [item.id, item])).values(),
-];
+const emptyView = (): ListView => ({ ...emptyList(), type: 'movie' });
 
 const emptyViews = (): Record<TitleList, ListView> => ({
   watchlist: emptyView(),
@@ -86,11 +60,8 @@ export const useAccountListsStore = defineStore('accountLists', () => {
       }),
     );
 
-  function failed(view: ListView, error: TmdbFailure) {
-    view.loading = false;
-    view.error = error;
-
-    if (error.code === 'signed-out') {
+  function handleFailure(failure: TmdbFailure | undefined) {
+    if (failure?.code === 'signed-out') {
       void session.load();
     }
   }
@@ -104,87 +75,30 @@ export const useAccountListsStore = defineStore('accountLists', () => {
     const view = views.value[list];
 
     if (type !== view.type) {
-      Object.assign(view, { ...emptyView(), type });
+      Object.assign(view, emptyList(), { type });
     }
 
-    const pages = Math.max(1, view.page);
-
-    view.loading = true;
-    view.error = null;
-    view.loadingMore = false;
-    view.moreFailed = false;
-
-    const answers = await Promise.all(
-      Array.from({ length: pages }, (_, index) => ask(list, type, index + 1)),
+    handleFailure(
+      await reloadPages(
+        view,
+        (page) => ask(list, type, page),
+        () => request === latestRequest[list],
+      ),
     );
-
-    if (request !== latestRequest[list]) {
-      return;
-    }
-
-    const failure = answers.find((answer) => !answer.ok);
-
-    if (failure && !failure.ok) {
-      return failed(view, failure.error);
-    }
-
-    const pagesFound = answers.flatMap((answer) =>
-      answer.ok ? [answer.data] : [],
-    );
-    const { totalResults } = pagesFound[0];
-    // Titles taken out elsewhere: fewer pages than before.
-    const lastPage = Math.max(1, Math.ceil(totalResults / TMDB_PAGE_SIZE));
-    const kept = pagesFound.slice(0, lastPage);
-
-    Object.assign(view, {
-      page: kept.length,
-      results: unique(kept.flatMap((found) => found.results)),
-      totalResults,
-      loading: false,
-      loaded: true,
-    });
   }
 
   /** The page after the ones shown, at the end. */
   async function loadMore(list: TitleList): Promise<void> {
     const view = views.value[list];
-
-    if (
-      view.loading ||
-      view.loadingMore ||
-      view.page * TMDB_PAGE_SIZE >= view.totalResults
-    ) {
-      return;
-    }
-
     const request = latestRequest[list];
 
-    view.loadingMore = true;
-    view.moreFailed = false;
-
-    const answer = await ask(list, view.type, view.page + 1);
-
-    if (request !== latestRequest[list]) {
-      return;
-    }
-
-    view.loadingMore = false;
-
-    if (!answer.ok) {
-      view.moreFailed = true;
-
-      if (answer.error.code === 'signed-out') {
-        void session.load();
-      }
-
-      return;
-    }
-
-    Object.assign(view, {
-      page: answer.data.page,
-      results: unique([...view.results, ...answer.data.results]),
-      totalResults: answer.data.totalResults,
-    });
+    handleFailure(
+      await addNextPage(
+        view,
+        (page) => ask(list, view.type, page),
+        () => request === latestRequest[list],
+      ),
+    );
   }
 
   return { views, load, loadMore };

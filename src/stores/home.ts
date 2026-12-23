@@ -8,6 +8,7 @@ import type {
   TmdbFailure,
 } from '@shared/api';
 import { getApi } from '@/services/api';
+import { safeCall } from '@/stores/account';
 
 /** What a row of the home page asks TMDB: a list, or a discovery. */
 export type RowRequest = { list: ListRequest } | { discover: DiscoverRequest };
@@ -27,25 +28,16 @@ const NOTHING: RowState = Object.freeze({
   error: null,
 });
 
-async function ask(request: RowRequest): Promise<Result<MediaItem[]>> {
-  try {
+const ask = (request: RowRequest) =>
+  safeCall(async (): Promise<Result<MediaItem[]>> => {
     if ('list' in request) {
-      return await getApi().tmdb.list(request.list);
+      return getApi().tmdb.list(request.list);
     }
 
     const answer = await getApi().tmdb.discover(request.discover);
 
     return answer.ok ? { ok: true, data: answer.data.results } : answer;
-  } catch (thrown) {
-    return {
-      ok: false,
-      error: {
-        code: 'server',
-        message: thrown instanceof Error ? thrown.message : String(thrown),
-      },
-    };
-  }
-}
+  });
 
 /**
  * The titles of each row of the home page, by the id of the row. Coming

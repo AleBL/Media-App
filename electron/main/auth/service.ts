@@ -513,5 +513,3 @@ export function createAuthService(options: AuthServiceOptions) {
     },
   };
 }
-
-export type AuthService = ReturnType<typeof createAuthService>;

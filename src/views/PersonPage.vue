@@ -1,81 +1,33 @@
 <script setup lang="ts">
   import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
-  import { useRouter } from 'vue-router';
   import { storeToRefs } from 'pinia';
   import { useResizeObserver } from '@vueuse/core';
   import ImdbLink from '@/components/Details/ImdbLink.vue';
   import PersonCredits from '@/components/Person/PersonCredits.vue';
+  import AppBackButton from '@/components/ui/AppBackButton.vue';
   import AppButton from '@/components/ui/AppButton.vue';
   import AppImage from '@/components/ui/AppImage.vue';
   import AppLoadingBar from '@/components/ui/AppLoadingBar.vue';
+  import AppRequestError from '@/components/ui/AppRequestError.vue';
   import AppSkeleton from '@/components/ui/AppSkeleton.vue';
-  import AppState from '@/components/ui/AppState.vue';
   import AppTooltip from '@/components/ui/AppTooltip.vue';
-  import { isDesktop } from '@/services/api';
-  import { useCredentialsStore } from '@/stores/credentials';
   import { usePersonStore } from '@/stores/person';
   import { today } from '@/stores/watched';
-  import { accessProblem } from '@/util/access';
+  import { formatDay } from '@/util/day';
   import { profileUrl } from '@/util/images';
   import { ageOn, departmentName, personLinks } from '@/util/people';
 
   const props = defineProps<{ id: number }>();
 
   const { t, locale } = useI18n();
-  const router = useRouter();
   const store = usePersonStore();
-  const credentials = useCredentialsStore();
   const { person, loading, error } = storeToRefs(store);
-  const desktop = isDesktop();
 
   // Asked again in the new language when it changes: TMDB translates the
   // biography and the titles of the credits.
   watch([() => props.id, locale], () => store.load(props.id), {
     immediate: true,
   });
-
-  const problem = computed(() =>
-    accessProblem(error.value?.code, desktop, credentials.hasKey),
-  );
-
-  const errorMessage = computed(() => {
-    if (error.value?.code === 'not-found') {
-      return 'person.notFound';
-    }
-
-    if (!problem.value) {
-      return 'person.error';
-    }
-
-    return problem.value === 'webUnavailable'
-      ? 'details.errorWebUnavailable'
-      : `access.${problem.value}`;
-  });
-
-  const canRetry = computed(
-    () => !problem.value && error.value?.code !== 'not-found',
-  );
-
-  // Back to where the user came from, usually the page of a title. A page
-  // opened by its address has nowhere to go back to.
-  function back() {
-    if (router.options.history.state.back) {
-      router.back();
-    } else {
-      router.push({ name: 'search' });
-    }
-  }
-
-  // A day as TMDB sends it (YYYY-MM-DD), written the way of the language,
-  // read as UTC on both ends so no timezone moves it to another day.
-  function longDate(day: string) {
-    const [year, month, date] = day.split('-').map(Number);
-
-    return new Intl.DateTimeFormat(locale.value, {
-      dateStyle: 'long',
-      timeZone: 'UTC',
-    }).format(Date.UTC(year, month - 1, date));
-  }
 
   // "September 2, 1964 (62 years old)", or the age they died at.
   const facts = computed(() => {
@@ -87,8 +39,8 @@
 
     const { birthday, deathday } = value;
     const age = birthday ? ageOn(birthday, deathday ?? today()) : null;
-    let born = birthday && longDate(birthday);
-    let died = deathday && longDate(deathday);
+    let born = birthday && formatDay(birthday, locale.value);
+    let died = deathday && formatDay(deathday, locale.value);
 
     if (age !== null && deathday) {
       died = t('person.diedAge', { date: died, n: age }, age);
@@ -145,37 +97,16 @@
 <template>
   <div class="pb-10">
     <div class="page my-4">
-      <AppButton
-        :label="t('details.back')"
-        icon="pi pi-arrow-left"
-        severity="ghost"
-        class="-ml-3"
-        @click="back"
-      />
+      <AppBackButton :fallback="{ name: 'search' }" />
     </div>
 
-    <AppState
+    <AppRequestError
       v-if="error"
-      tone="error"
-      :icon="
-        error.code === 'not-found'
-          ? 'pi pi-question-circle'
-          : 'pi pi-exclamation-triangle'
-      "
-    >
-      {{ t(errorMessage) }}
-      <template #actions>
-        <RouterLink v-if="problem && desktop" :to="{ name: 'settings' }">
-          {{ t('access.openSettings') }}
-        </RouterLink>
-        <AppButton
-          v-else-if="canRetry"
-          :label="t('details.tryAgain')"
-          icon="pi pi-refresh"
-          @click="store.load(id)"
-        />
-      </template>
-    </AppState>
+      :error="error"
+      failed="person.error"
+      not-found="person.notFound"
+      @retry="store.load(id)"
+    />
 
     <!-- The shape of the page until it comes; the text is for screen
          readers. -->

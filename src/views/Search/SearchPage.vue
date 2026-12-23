@@ -1,17 +1,15 @@
 <script setup lang="ts">
-  import { computed, onMounted, watch } from 'vue';
+  import { onMounted, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { storeToRefs } from 'pinia';
   import type { SearchType } from '@shared/api';
-  import { isDesktop } from '@/services/api';
-  import { useCredentialsStore } from '@/stores/credentials';
   import { useGenresStore } from '@/stores/genres';
   import { useSearchStore } from '@/stores/search';
-  import { accessProblem } from '@/util/access';
+  import { useAccessProblem } from '@/util/access';
   import { FIRST_YEAR, LAST_YEAR } from '@/components/Discover/query';
-  import AppButton from '@/components/ui/AppButton.vue';
   import AppLoadMore from '@/components/ui/AppLoadMore.vue';
   import AppLoadingBar from '@/components/ui/AppLoadingBar.vue';
+  import AppRequestError from '@/components/ui/AppRequestError.vue';
   import AppState from '@/components/ui/AppState.vue';
   import CardGrid from '@/components/Cards/CardGrid.vue';
   import CardGridSkeleton from '@/components/Cards/CardGridSkeleton.vue';
@@ -23,7 +21,6 @@
   const router = useRouter();
   const store = useSearchStore();
   const genres = useGenresStore();
-  const credentials = useCredentialsStore();
   const {
     query,
     mediaType,
@@ -39,22 +36,8 @@
     error,
   } = storeToRefs(store);
 
-  const desktop = isDesktop();
-
   // A failure of the credential and not of the search.
-  const problem = computed(() =>
-    accessProblem(error.value?.code, desktop, credentials.hasKey),
-  );
-
-  const errorMessage = computed(() => {
-    if (!problem.value) {
-      return 'search.error';
-    }
-
-    return problem.value === 'webUnavailable'
-      ? 'search.errorWebUnavailable'
-      : `access.${problem.value}`;
-  });
+  const problem = useAccessProblem(() => error.value);
 
   // The search lives in the address too (#/search?q=matrix&type=tv&year=1999),
   // so a link, reloading and going back find it. A link with a search sets
@@ -120,21 +103,13 @@
 <template>
   <SearchBar />
 
-  <AppState v-if="error" tone="error" icon="pi pi-exclamation-triangle">
-    {{ t(errorMessage) }}
-    <template #actions>
-      <RouterLink v-if="problem && desktop" :to="{ name: 'settings' }">
-        {{ t('access.openSettings') }}
-      </RouterLink>
-      <!-- Nothing to try again on a site without access: it says so. -->
-      <AppButton
-        v-else-if="!problem"
-        :label="t('search.tryAgain')"
-        icon="pi pi-refresh"
-        @click="store.search()"
-      />
-    </template>
-  </AppState>
+  <AppRequestError
+    v-if="error"
+    :error="error"
+    failed="search.error"
+    unavailable="search.errorWebUnavailable"
+    @retry="store.search()"
+  />
 
   <div v-else-if="results.length" :aria-busy="loading || loadingMore">
     <!-- Another type or language on its way: the results stay readable. -->

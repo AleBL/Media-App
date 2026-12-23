@@ -26,17 +26,15 @@
   import AppButton from '@/components/ui/AppButton.vue';
   import AppLoadMore from '@/components/ui/AppLoadMore.vue';
   import AppLoadingBar from '@/components/ui/AppLoadingBar.vue';
+  import AppRequestError from '@/components/ui/AppRequestError.vue';
   import AppSegmented from '@/components/ui/AppSegmented.vue';
   import AppState from '@/components/ui/AppState.vue';
   import AppToggleButton from '@/components/ui/AppToggleButton.vue';
-  import { isDesktop } from '@/services/api';
-  import { useCredentialsStore } from '@/stores/credentials';
   import { useDiscoverStore, type Discovery } from '@/stores/discover';
   import { useGenresStore } from '@/stores/genres';
   import { useHomeRowsStore } from '@/stores/homeRows';
   import { useSettingsStore } from '@/stores/settings';
   import { useToastsStore } from '@/stores/toasts';
-  import { accessProblem } from '@/util/access';
 
   /** TMDB counts up to 500 pages of titles, and stops there. */
   const MOST_COUNTED = 500 * TMDB_PAGE_SIZE;
@@ -47,7 +45,6 @@
   const store = useDiscoverStore();
   const settings = useSettingsStore();
   const genreNames = useGenresStore();
-  const credentials = useCredentialsStore();
   const {
     results,
     totalResults,
@@ -57,7 +54,6 @@
     hasMore,
     error,
   } = storeToRefs(store);
-  const desktop = isDesktop();
 
   // The filters are in the address (src/components/Discover/query.ts).
   const choice = computed(() => readChoice(route.query));
@@ -110,13 +106,11 @@
 
   const myServices = computed(() => {
     const offered = filters.value?.providers;
-    const mine = offered
+    return offered
       ? settings.myServices.filter((id) =>
           offered.some((provider) => provider.id === id),
         )
       : settings.myServices;
-
-    return mine;
   });
 
   const onMine = computed(
@@ -175,36 +169,20 @@
     set: (value: string) => change({ sort: value as DiscoverChoice['sort'] }),
   });
 
-  const counted = computed(() => {
+  function countText(exact: string, atLeast: string) {
     const n = new Intl.NumberFormat(locale.value).format(totalResults.value);
 
     return totalResults.value >= MOST_COUNTED
-      ? t('discover.countMany', { n })
-      : t('discover.count', { n }, totalResults.value);
-  });
+      ? t(atLeast, { n })
+      : t(exact, { n }, totalResults.value);
+  }
 
-  const showCount = computed(() => {
-    const n = new Intl.NumberFormat(locale.value).format(totalResults.value);
-
-    return totalResults.value >= MOST_COUNTED
-      ? t('discover.showMany', { n })
-      : t('discover.showCount', { n }, totalResults.value);
-  });
-
-  // A failure of the credential and not of the discovery.
-  const problem = computed(() =>
-    accessProblem(error.value?.code, desktop, credentials.hasKey),
+  const counted = computed(() =>
+    countText('discover.count', 'discover.countMany'),
   );
-
-  const errorMessage = computed(() => {
-    if (!problem.value) {
-      return 'discover.error';
-    }
-
-    return problem.value === 'webUnavailable'
-      ? 'discover.errorWebUnavailable'
-      : `access.${problem.value}`;
-  });
+  const showCount = computed(() =>
+    countText('discover.showCount', 'discover.showMany'),
+  );
 
   const retryFilters = () => store.loadFilters(filtersRequest.value);
 
@@ -294,20 +272,13 @@
           <CardViewPicker name="discover-view" class="xl:ml-auto" />
         </div>
 
-        <AppState v-if="error" tone="error" icon="pi pi-exclamation-triangle">
-          {{ t(errorMessage) }}
-          <template #actions>
-            <RouterLink v-if="problem && desktop" :to="{ name: 'settings' }">
-              {{ t('access.openSettings') }}
-            </RouterLink>
-            <AppButton
-              v-else-if="!problem"
-              :label="t('discover.tryAgain')"
-              icon="pi pi-refresh"
-              @click="store.retry()"
-            />
-          </template>
-        </AppState>
+        <AppRequestError
+          v-if="error"
+          :error="error"
+          failed="discover.error"
+          unavailable="discover.errorWebUnavailable"
+          @retry="store.retry()"
+        />
 
         <div v-else-if="results.length" :aria-busy="loading || loadingMore">
           <!-- Other filters on their way: the titles stay readable. -->

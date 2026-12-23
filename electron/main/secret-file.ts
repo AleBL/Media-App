@@ -130,5 +130,3 @@ export function createSecretFile(
     },
   };
 }
-
-export type SecretFile = ReturnType<typeof createSecretFile>;

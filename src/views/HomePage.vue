@@ -9,12 +9,10 @@
   import AppButton from '@/components/ui/AppButton.vue';
   import AppSegmented from '@/components/ui/AppSegmented.vue';
   import AppState from '@/components/ui/AppState.vue';
-  import { isDesktop } from '@/services/api';
-  import { useCredentialsStore } from '@/stores/credentials';
   import { useGenresStore } from '@/stores/genres';
   import { useHomeStore } from '@/stores/home';
   import { rowId, rowType, useHomeRowsStore } from '@/stores/homeRows';
-  import { accessProblem } from '@/util/access';
+  import { useAccessProblem } from '@/util/access';
 
   const { t, locale } = useI18n();
   const route = useRoute();
@@ -22,8 +20,6 @@
   const home = useHomeStore();
   const homeRows = useHomeRowsStore();
   const genres = useGenresStore();
-  const credentials = useCredentialsStore();
-  const desktop = isDesktop();
 
   // Straight to the results of what was typed, kept in the address.
   const text = ref('');
@@ -43,9 +39,7 @@
 
   // Without access to TMDB every row fails the same way: one message for
   // all of them, instead of one in each.
-  const problem = computed(() =>
-    accessProblem(home.failure?.code, desktop, credentials.hasKey),
-  );
+  const problem = useAccessProblem(() => home.failure);
 
   // Everything, the movies or the tv shows, in the address
   // (#/home?type=tv), so coming back from a title finds the same rows.
@@ -121,7 +115,7 @@
             : `access.${problem}`,
         )
       }}
-      <template v-if="desktop" #actions>
+      <template v-if="problem !== 'webUnavailable'" #actions>
         <RouterLink :to="{ name: 'settings' }">
           {{ t('access.openSettings') }}
         </RouterLink>

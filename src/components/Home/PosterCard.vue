@@ -2,12 +2,12 @@
   import { computed } from 'vue';
   import type { MediaItem } from '@shared/api';
   import CardButtons from '@/components/Account/CardButtons.vue';
+  import { useMediaCard } from '@/components/Cards/mediaCard';
   import { ROW_WIDTH, type CardSize } from '@/components/Cards/view';
   import AppImage from '@/components/ui/AppImage.vue';
   import { useGenresStore } from '@/stores/genres';
   import { posterUrl } from '@/util/images';
-  import { mediaPage, mediaTitle, mediaType, mediaYear } from '@/util/media';
-  import { creditRole } from '@/util/people';
+  import { mediaPage, mediaType } from '@/util/media';
 
   const props = defineProps<{
     item: MediaItem;
@@ -29,15 +29,11 @@
   const { t, locale } = useI18n();
   const genreStore = useGenresStore();
 
-  const title = computed(() => mediaTitle(props.item));
-  const year = computed(() => mediaYear(props.item));
+  const { title, year, rating, typeLabel, role, yourRating, watchedOn } =
+    useMediaCard(() => props.item);
   const page = computed(() => mediaPage(props.item));
   const name = computed(() =>
     props.grid && year.value ? `${title.value} (${year.value})` : title.value,
-  );
-
-  const rating = computed(() =>
-    props.item.vote_average ? props.item.vote_average.toFixed(1) : null,
   );
 
   const genres = computed(() =>
@@ -45,36 +41,6 @@
       ? genreStore.names(props.item.genre_ids, locale.value)
       : '',
   );
-
-  const typeLabel = computed(() =>
-    mediaType(props.item) === 'tv' ? 'pageTitles.tvShow' : 'pageTitles.movie',
-  );
-
-  // Only the titles of the page of a person have one: who they played, or
-  // what they did.
-  const role = computed(() => creditRole(props.item, t));
-
-  // Only the titles of the list of rated titles have one.
-  const yourRating = computed(() =>
-    typeof props.item.rating === 'number'
-      ? new Intl.NumberFormat(locale.value, {
-          minimumFractionDigits: 1,
-          maximumFractionDigits: 1,
-        }).format(props.item.rating)
-      : null,
-  );
-
-  // Only the titles of the list of watched titles have one: a day of the
-  // calendar, shown as such in every timezone.
-  const watchedOn = computed(() => {
-    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(props.item.watchedAt ?? '');
-
-    return day
-      ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(
-          new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])),
-        )
-      : null;
-  });
 </script>
 
 <template>

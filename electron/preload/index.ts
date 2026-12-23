@@ -1,11 +1,19 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import {
-  IPC,
-  IPC_EVENTS,
-  type MediaAppApi,
-  type SessionState,
-  type UpdateState,
-} from '../../shared/api';
+import { IPC, IPC_EVENTS, type MediaAppApi } from '../../shared/api';
+
+/**
+ * Returns a function that stops listening. The listener gets the payload
+ * alone: never the event, which would give the page a way to ipcRenderer.
+ */
+function listen<T>(channel: string, listener: (payload: T) => void) {
+  const handler = (_event: IpcRendererEvent, payload: T) => listener(payload);
+
+  ipcRenderer.on(channel, handler);
+
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
 
 // Everything the renderer can ask of the main process. Keep it small and
 // specific: never expose ipcRenderer or other Electron objects directly.
@@ -58,32 +66,12 @@ const api: MediaAppApi = {
     cancelLogin: () => ipcRenderer.invoke(IPC.authCancel),
     logout: () => ipcRenderer.invoke(IPC.authLogout),
     remember: () => ipcRenderer.invoke(IPC.authRemember),
-    onChange: (listener) => {
-      // The listener gets the state alone: never the event, which would give
-      // the page a way to ipcRenderer.
-      const handler = (_event: IpcRendererEvent, state: SessionState) =>
-        listener(state);
-
-      ipcRenderer.on(IPC_EVENTS.authChanged, handler);
-
-      return () => {
-        ipcRenderer.removeListener(IPC_EVENTS.authChanged, handler);
-      };
-    },
+    onChange: (listener) => listen(IPC_EVENTS.authChanged, listener),
   },
   updates: {
     state: () => ipcRenderer.invoke(IPC.updatesState),
     install: () => ipcRenderer.invoke(IPC.updatesInstall),
-    onChange: (listener) => {
-      const handler = (_event: IpcRendererEvent, state: UpdateState) =>
-        listener(state);
-
-      ipcRenderer.on(IPC_EVENTS.updatesChanged, handler);
-
-      return () => {
-        ipcRenderer.removeListener(IPC_EVENTS.updatesChanged, handler);
-      };
-    },
+    onChange: (listener) => listen(IPC_EVENTS.updatesChanged, listener),
   },
 };
 

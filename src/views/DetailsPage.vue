@@ -1,24 +1,21 @@
 <script setup lang="ts">
   import { computed, watch } from 'vue';
-  import { useRouter } from 'vue-router';
   import { storeToRefs } from 'pinia';
   import type { MediaType, WatchProvider } from '@shared/api';
   import AccountButtons from '@/components/Account/AccountButtons.vue';
   import AgeRating from '@/components/Details/AgeRating.vue';
   import ImdbLink from '@/components/Details/ImdbLink.vue';
   import TrailerDialog from '@/components/Details/TrailerDialog.vue';
-  import AppButton from '@/components/ui/AppButton.vue';
+  import AppBackButton from '@/components/ui/AppBackButton.vue';
   import AppFacts from '@/components/ui/AppFacts.vue';
   import AppImage from '@/components/ui/AppImage.vue';
   import AppLoadingBar from '@/components/ui/AppLoadingBar.vue';
+  import AppRequestError from '@/components/ui/AppRequestError.vue';
   import AppScrollRow from '@/components/ui/AppScrollRow.vue';
   import AppSkeleton from '@/components/ui/AppSkeleton.vue';
-  import AppState from '@/components/ui/AppState.vue';
   import AppTooltip from '@/components/ui/AppTooltip.vue';
-  import { isDesktop } from '@/services/api';
-  import { useCredentialsStore } from '@/stores/credentials';
   import { useDetailsStore } from '@/stores/details';
-  import { accessProblem } from '@/util/access';
+  import { formatDay } from '@/util/day';
   import { backdropUrl, logoUrl, posterUrl, profileUrl } from '@/util/images';
   import { seasonPage } from '@/util/media';
   import { personPage } from '@/util/people';
@@ -29,11 +26,8 @@
   const props = defineProps<{ type: MediaType; id: number }>();
 
   const { t, locale } = useI18n();
-  const router = useRouter();
   const store = useDetailsStore();
-  const credentials = useCredentialsStore();
   const { details, region, loading, error } = storeToRefs(store);
-  const desktop = isDesktop();
 
   // Asked again in the new language when it changes: TMDB translates the
   // title, the overview and the genres.
@@ -43,59 +37,17 @@
     { immediate: true },
   );
 
-  const problem = computed(() =>
-    accessProblem(error.value?.code, desktop, credentials.hasKey),
-  );
-
-  const errorMessage = computed(() => {
-    if (error.value?.code === 'not-found') {
-      return 'details.notFound';
-    }
-
-    if (!problem.value) {
-      return 'details.error';
-    }
-
-    return problem.value === 'webUnavailable'
-      ? 'details.errorWebUnavailable'
-      : `access.${problem.value}`;
-  });
-
-  const canRetry = computed(
-    () => !problem.value && error.value?.code !== 'not-found',
-  );
-
-  // Back to where the user came from, usually the results of a search. A
-  // page opened by its address has nowhere to go back to.
-  function back() {
-    if (router.options.history.state.back) {
-      router.back();
-    } else {
-      router.push({ name: 'search' });
-    }
-  }
-
   const year = computed(() => details.value?.date?.slice(0, 4));
 
   // The date as TMDB sends it (YYYY-MM-DD), written the way of the language.
-  // Read as UTC on both ends, so no timezone moves it to another day.
   const date = computed(() => {
-    const value = details.value?.date;
+    const title = details.value;
 
-    if (!value) {
-      return null;
-    }
-
-    const [y, m, d] = value.split('-').map(Number);
-    const text = new Intl.DateTimeFormat(locale.value, {
-      dateStyle: 'long',
-      timeZone: 'UTC',
-    }).format(Date.UTC(y, m - 1, d));
-
-    return t(
-      details.value?.type === 'tv' ? 'details.firstAired' : 'details.released',
-      { date: text },
-    );
+    return title?.date
+      ? t(title.type === 'tv' ? 'details.firstAired' : 'details.released', {
+          date: formatDay(title.date, locale.value),
+        })
+      : null;
   });
 
   const runtime = computed(() => {
@@ -159,17 +111,6 @@
 
   const regionName = computed(() => countryName(region.value, locale.value));
 
-  // A day as TMDB sends it (YYYY-MM-DD), written the way of the language,
-  // read as UTC on both ends so no timezone moves it to another day.
-  function longDay(day: string) {
-    const [year, month, date] = day.split('-').map(Number);
-
-    return new Intl.DateTimeFormat(locale.value, {
-      dateStyle: 'long',
-      timeZone: 'UTC',
-    }).format(Date.UTC(year, month - 1, date));
-  }
-
   // "Next episode: S3 E1 · Back, January 15, 2027".
   const nextEpisode = computed(() => {
     const next = details.value?.nextEpisode;
@@ -185,7 +126,10 @@
     const episode = next.name ? `${code} · ${next.name}` : code;
 
     return next.airDate
-      ? t('details.nextEpisode', { episode, date: longDay(next.airDate) })
+      ? t('details.nextEpisode', {
+          episode,
+          date: formatDay(next.airDate, locale.value),
+        })
       : t('details.nextEpisodeSoon', { episode });
   });
 
@@ -265,37 +209,16 @@
 <template>
   <div class="page pb-10">
     <div class="my-4">
-      <AppButton
-        :label="t('details.back')"
-        icon="pi pi-arrow-left"
-        severity="ghost"
-        class="-ml-3"
-        @click="back"
-      />
+      <AppBackButton :fallback="{ name: 'search' }" />
     </div>
 
-    <AppState
+    <AppRequestError
       v-if="error"
-      tone="error"
-      :icon="
-        error.code === 'not-found'
-          ? 'pi pi-question-circle'
-          : 'pi pi-exclamation-triangle'
-      "
-    >
-      {{ t(errorMessage) }}
-      <template #actions>
-        <RouterLink v-if="problem && desktop" :to="{ name: 'settings' }">
-          {{ t('access.openSettings') }}
-        </RouterLink>
-        <AppButton
-          v-else-if="canRetry"
-          :label="t('details.tryAgain')"
-          icon="pi pi-refresh"
-          @click="store.load(type, id)"
-        />
-      </template>
-    </AppState>
+      :error="error"
+      failed="details.error"
+      not-found="details.notFound"
+      @retry="store.load(type, id)"
+    />
 
     <!-- The shape of the page until it comes; the text is for screen
          readers. -->

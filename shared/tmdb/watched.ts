@@ -399,5 +399,3 @@ export function createWatched(tmdb: ListClient) {
       ),
   };
 }
-
-export type Watched = ReturnType<typeof createWatched>;

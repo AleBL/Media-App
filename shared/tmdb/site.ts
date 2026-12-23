@@ -68,5 +68,3 @@ export function createSite(options: TmdbProxyOptions & WebAuthOptions) {
     return true;
   };
 }
-
-export type Site = ReturnType<typeof createSite>;

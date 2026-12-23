@@ -1,6 +1,4 @@
 import type { Result, TmdbErrorCode, TmdbFailure } from '../api';
-
-export { TMDB_PROXY_PATH } from '../api';
 import { createTmdbClient, TmdbError, type FetchLike } from './client';
 import {
   parseDetailsRequest,
@@ -87,6 +85,17 @@ export function toFailure(error: unknown): TmdbFailure {
   return { code: 'server' };
 }
 
+/** What TMDB gives for a valid request, kept by the CDN for a while. */
+async function answer<T>(
+  asked: T | null,
+  ask: (asked: T) => Promise<unknown>,
+  cache: string,
+) {
+  return asked === null
+    ? errorResponse({ code: 'invalid-request' })
+    : jsonResponse(200, { ok: true, data: await ask(asked) }, cache);
+}
+
 /** A number of the query, or nothing when it is not there. */
 const optionalNumber = (value: string | null) =>
   value === null ? undefined : Number(value);
@@ -132,79 +141,60 @@ export function createTmdbProxy(options: TmdbProxyOptions) {
 
     const params = new URL(request.url).searchParams;
 
+    // Awaited in here, for the catch below to answer their failures.
     try {
       switch (params.get('resource')) {
-        case 'search': {
-          const search = parseSearchRequest({
-            type: params.get('type'),
-            query: params.get('query'),
-            page: Number(params.get('page')),
-            language: params.get('language'),
-            year: optionalNumber(params.get('year')),
-          });
+        case 'search':
+          return await answer(
+            parseSearchRequest({
+              type: params.get('type'),
+              query: params.get('query'),
+              page: Number(params.get('page')),
+              language: params.get('language'),
+              year: optionalNumber(params.get('year')),
+            }),
+            client.search,
+            SEARCH_CACHE,
+          );
 
-          return search
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.search(search) },
-                SEARCH_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
-
-        case 'discover': {
-          const discover = parseDiscoverRequest({
-            type: params.get('type'),
-            page: Number(params.get('page')),
-            language: params.get('language'),
-            region: params.get('region'),
-            sort: params.get('sort'),
-            genres: optionalIds(params.get('genres')),
-            fromYear: optionalNumber(params.get('from')),
-            toYear: optionalNumber(params.get('to')),
-            minRating: optionalNumber(params.get('rating')),
-            originalLanguage: params.get('original') ?? undefined,
-            ageRating: params.get('age') ?? undefined,
-            providers: optionalIds(params.get('providers')),
-          });
-
-          return discover
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.discover(discover) },
-                SEARCH_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
+        case 'discover':
+          return await answer(
+            parseDiscoverRequest({
+              type: params.get('type'),
+              page: Number(params.get('page')),
+              language: params.get('language'),
+              region: params.get('region'),
+              sort: params.get('sort'),
+              genres: optionalIds(params.get('genres')),
+              fromYear: optionalNumber(params.get('from')),
+              toYear: optionalNumber(params.get('to')),
+              minRating: optionalNumber(params.get('rating')),
+              originalLanguage: params.get('original') ?? undefined,
+              ageRating: params.get('age') ?? undefined,
+              providers: optionalIds(params.get('providers')),
+            }),
+            client.discover,
+            SEARCH_CACHE,
+          );
 
         // Change as rarely as the genres.
-        case 'discover-filters': {
-          const filters = parseDiscoverFiltersRequest({
-            type: params.get('type'),
-            language: params.get('language'),
-            region: params.get('region'),
-          });
+        case 'discover-filters':
+          return await answer(
+            parseDiscoverFiltersRequest({
+              type: params.get('type'),
+              language: params.get('language'),
+              region: params.get('region'),
+            }),
+            client.discoverFilters,
+            GENRES_CACHE,
+          );
 
-          return filters
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.discoverFilters(filters) },
-                GENRES_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
-
-        case 'genres': {
-          const language = parseLanguage(params.get('language'));
-
-          return language
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.genres(language) },
-                GENRES_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
+        case 'genres':
+          return await answer(
+            parseLanguage(params.get('language')),
+            client.genres,
+            GENRES_CACHE,
+          );
 
         // Change as rarely as the genres.
         case 'regions':
@@ -214,70 +204,50 @@ export function createTmdbProxy(options: TmdbProxyOptions) {
             GENRES_CACHE,
           );
 
-        case 'details': {
-          const details = parseDetailsRequest({
-            type: params.get('type'),
-            id: Number(params.get('id')),
-            language: params.get('language'),
-            region: params.get('region'),
-          });
+        case 'details':
+          return await answer(
+            parseDetailsRequest({
+              type: params.get('type'),
+              id: Number(params.get('id')),
+              language: params.get('language'),
+              region: params.get('region'),
+            }),
+            client.details,
+            DETAILS_CACHE,
+          );
 
-          return details
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.details(details) },
-                DETAILS_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
+        case 'person':
+          return await answer(
+            parsePersonRequest({
+              id: Number(params.get('id')),
+              language: params.get('language'),
+            }),
+            client.person,
+            DETAILS_CACHE,
+          );
 
-        case 'person': {
-          const person = parsePersonRequest({
-            id: Number(params.get('id')),
-            language: params.get('language'),
-          });
+        case 'season':
+          return await answer(
+            parseSeasonRequest({
+              id: Number(params.get('id')),
+              // Missing is no season: Number(null) would be the specials.
+              season: optionalNumber(params.get('season')),
+              language: params.get('language'),
+            }),
+            client.season,
+            DETAILS_CACHE,
+          );
 
-          return person
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.person(person) },
-                DETAILS_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
-
-        case 'season': {
-          const season = parseSeasonRequest({
-            id: Number(params.get('id')),
-            // Missing is no season: Number(null) would be the specials.
-            season: optionalNumber(params.get('season')),
-            language: params.get('language'),
-          });
-
-          return season
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.season(season) },
-                DETAILS_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
-
-        case 'list': {
-          const list = parseListRequest({
-            list: params.get('list'),
-            language: params.get('language'),
-            region: params.get('region') ?? undefined,
-          });
-
-          return list
-            ? jsonResponse(
-                200,
-                { ok: true, data: await client.list(list) },
-                LIST_CACHE,
-              )
-            : errorResponse({ code: 'invalid-request' });
-        }
+        case 'list':
+          return await answer(
+            parseListRequest({
+              list: params.get('list'),
+              language: params.get('language'),
+              region: params.get('region') ?? undefined,
+            }),
+            client.list,
+            LIST_CACHE,
+          );
 
         default:
           return errorResponse({ code: 'invalid-request' });
@@ -287,5 +257,3 @@ export function createTmdbProxy(options: TmdbProxyOptions) {
     }
   };
 }
-
-export type TmdbProxy = ReturnType<typeof createTmdbProxy>;

@@ -401,5 +401,3 @@ export function createWebAuth(options: WebAuthOptions) {
     }
   };
 }
-
-export type WebAuth = ReturnType<typeof createWebAuth>;

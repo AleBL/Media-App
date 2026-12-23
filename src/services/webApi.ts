@@ -133,14 +133,19 @@ export function createWebApi(
   }
 
   async function callSite<T>(
-    params: Record<string, string>,
+    params: Record<string, string | number | boolean | undefined>,
     path = TMDB_PROXY_PATH,
     method?: string,
   ): Promise<Result<T>> {
-    const response = await fetchJson(
-      `${path}?${new URLSearchParams(params)}`,
-      method,
-    );
+    const query = new URLSearchParams();
+
+    for (const [name, value] of Object.entries(params)) {
+      if (value !== undefined) {
+        query.set(name, String(value));
+      }
+    }
+
+    const response = await fetchJson(`${path}?${query}`, method);
 
     if ('failed' in response) {
       return { ok: false, error: { code: response.failed } };
@@ -181,93 +186,61 @@ export function createWebApi(
     clearCache: async () => ({ ok: true, data: null }),
     tmdb: {
       search: ({ type, query, page, language, year }) =>
-        callSite({
-          resource: 'search',
-          type,
-          query,
-          page: String(page),
-          language,
-          ...(year !== undefined && { year: String(year) }),
-        }),
+        callSite({ resource: 'search', type, query, page, language, year }),
       discover: (request) =>
         callSite({
           resource: 'discover',
           type: request.type,
-          page: String(request.page),
+          page: request.page,
           language: request.language,
           region: request.region,
           sort: request.sort,
-          ...(request.genres?.length && { genres: request.genres.join(',') }),
-          ...(request.fromYear !== undefined && {
-            from: String(request.fromYear),
-          }),
-          ...(request.toYear !== undefined && { to: String(request.toYear) }),
-          ...(request.minRating !== undefined && {
-            rating: String(request.minRating),
-          }),
-          ...(request.originalLanguage && {
-            original: request.originalLanguage,
-          }),
-          ...(request.ageRating && { age: request.ageRating }),
-          ...(request.providers?.length && {
-            providers: request.providers.join(','),
-          }),
+          genres: request.genres?.join(',') || undefined,
+          from: request.fromYear,
+          to: request.toYear,
+          rating: request.minRating,
+          original: request.originalLanguage || undefined,
+          age: request.ageRating || undefined,
+          providers: request.providers?.join(',') || undefined,
         }),
       discoverFilters: ({ type, language, region }) =>
         callSite({ resource: 'discover-filters', type, language, region }),
       genres: (language) => callSite({ resource: 'genres', language }),
       details: ({ type, id, language, region }) =>
-        callSite({
-          resource: 'details',
-          type,
-          id: String(id),
-          language,
-          region,
-        }),
+        callSite({ resource: 'details', type, id, language, region }),
       person: ({ id, language }) =>
-        callSite({ resource: 'person', id: String(id), language }),
+        callSite({ resource: 'person', id, language }),
       season: ({ id, season, language }) =>
-        callSite({
-          resource: 'season',
-          id: String(id),
-          season: String(season),
-          language,
-        }),
+        callSite({ resource: 'season', id, season, language }),
       list: ({ list, language, region }) =>
         callSite({
           resource: 'list',
           list,
           language,
-          ...(region && { region }),
+          region: region || undefined,
         }),
       regions: () => callSite({ resource: 'regions' }),
     },
     account: {
       states: ({ type, id }) =>
-        callSite({ resource: 'states', type, id: String(id) }, ACCOUNT_PATH),
+        callSite({ resource: 'states', type, id }, ACCOUNT_PATH),
       mark: ({ list, type, id, value }) =>
         callSite(
-          {
-            resource: 'mark',
-            list,
-            type,
-            id: String(id),
-            value: String(value),
-          },
+          { resource: 'mark', list, type, id, value },
           ACCOUNT_PATH,
           'POST',
         ),
       rate: ({ type, id, value }) =>
         callSite(
           value === null
-            ? { resource: 'unrate', type, id: String(id) }
-            : { resource: 'rate', type, id: String(id), value: String(value) },
+            ? { resource: 'unrate', type, id }
+            : { resource: 'rate', type, id, value },
           ACCOUNT_PATH,
           'POST',
         ),
       list: ({ list, type, page, language }) =>
         callSite(
-          { resource: 'list', list, type, page: String(page), language },
+          { resource: 'list', list, type, page, language },
           ACCOUNT_PATH,
         ),
       recommendations: ({ type, language }) =>
@@ -275,28 +248,15 @@ export function createWebApi(
     },
     watched: {
       state: ({ type, id }) =>
-        callSite(
-          { resource: 'watched-state', type, id: String(id) },
-          ACCOUNT_PATH,
-        ),
+        callSite({ resource: 'watched-state', type, id }, ACCOUNT_PATH),
       mark: ({ type, id, value, date, language }) =>
         callSite(
-          {
-            resource: 'watched-mark',
-            type,
-            id: String(id),
-            value: String(value),
-            date,
-            language,
-          },
+          { resource: 'watched-mark', type, id, value, date, language },
           ACCOUNT_PATH,
           'POST',
         ),
       list: ({ page, language }) =>
-        callSite(
-          { resource: 'watched-list', page: String(page), language },
-          ACCOUNT_PATH,
-        ),
+        callSite({ resource: 'watched-list', page, language }, ACCOUNT_PATH),
       progress: () => callSite({ resource: 'watched-progress' }, ACCOUNT_PATH),
       // The seasons as TMDB keeps them in the comment: short in an address.
       saveProgress: ({ id, seasons, date, language }) =>

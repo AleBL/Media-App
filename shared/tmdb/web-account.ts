@@ -74,6 +74,16 @@ export function createWebAccount(options: WebAccountOptions) {
     const isChange = CHANGE_RESOURCES.has(resource ?? '');
     const failWith = (code: TmdbErrorCode) =>
       http.json({ ok: false, error: { code } }, HTTP_STATUS[code]);
+    /** What `ask` gives for a valid request; null for a change. */
+    const answer = async <T>(
+      asked: T | null,
+      ask: (asked: T) => Promise<unknown>,
+    ) =>
+      asked === null
+        ? failWith('invalid-request')
+        : http.json({ ok: true, data: (await ask(asked)) ?? null });
+    /** Throws for whoever has no v4 token: asked once the request is valid. */
+    const user = () => requireUserAccess(readAccess(http));
 
     if (request.method !== (isChange ? 'POST' : 'GET')) {
       return http.reject(405, isChange ? 'POST' : 'GET');
@@ -95,157 +105,96 @@ export function createWebAccount(options: WebAccountOptions) {
       id: Number(params.get('id')),
     };
 
+    // Awaited in here, for the catch below to answer their failures.
     try {
       switch (resource) {
-        case 'states': {
-          const parsed = parseTitleRequest(title);
-
-          return parsed
-            ? http.json({
-                ok: true,
-                data: await tmdb.accountStates(sessionId, parsed),
-              })
-            : failWith('invalid-request');
-        }
-
-        case 'mark': {
-          const parsed = parseMarkRequest({
-            ...title,
-            list: params.get('list'),
-            value: toBoolean(params.get('value')),
-          });
-
-          if (!parsed) {
-            return failWith('invalid-request');
-          }
-
-          // The lists need the account id, which the cookie does not keep.
-          const account = await tmdb.account(sessionId);
-
-          await tmdb.mark(sessionId, account.id, parsed);
-
-          return http.json({ ok: true, data: null });
-        }
-
-        case 'rate':
-        case 'unrate': {
-          const parsed = parseRateRequest({
-            ...title,
-            value: resource === 'rate' ? Number(params.get('value')) : null,
-          });
-
-          if (!parsed) {
-            return failWith('invalid-request');
-          }
-
-          await tmdb.rate(sessionId, parsed);
-
-          return http.json({ ok: true, data: null });
-        }
-
-        case 'list': {
-          const parsed = parseAccountListRequest({
-            list: params.get('list'),
-            type: params.get('type'),
-            page: Number(params.get('page')),
-            language: params.get('language'),
-          });
-
-          if (!parsed) {
-            return failWith('invalid-request');
-          }
-
-          const account = await tmdb.account(sessionId);
-
-          return http.json({
-            ok: true,
-            data: await tmdb.accountList(sessionId, account.id, parsed),
-          });
-        }
-
-        case 'recommendations': {
-          const parsed = parseRecommendationsRequest({
-            type: params.get('type'),
-            language: params.get('language'),
-          });
-
-          if (!parsed) {
-            return failWith('invalid-request');
-          }
-
-          const user = requireUserAccess(readAccess(http));
-
-          return http.json({
-            ok: true,
-            data: await tmdb.recommendations(
-              user.accessToken,
-              user.accountObjectId,
-              parsed,
-            ),
-          });
-        }
-
-        case 'watched-state': {
-          const parsed = parseTitleRequest(title);
-
-          return parsed
-            ? http.json({
-                ok: true,
-                data: await watched.state(
-                  requireUserAccess(readAccess(http)),
-                  watchedListCache(http),
-                  parsed,
-                ),
-              })
-            : failWith('invalid-request');
-        }
-
-        case 'watched-mark': {
-          const parsed = parseWatchedRequest({
-            ...title,
-            value: toBoolean(params.get('value')),
-            date: params.get('date'),
-            language: params.get('language'),
-          });
-
-          if (!parsed) {
-            return failWith('invalid-request');
-          }
-
-          await watched.mark(
-            requireUserAccess(readAccess(http)),
-            watchedListCache(http),
-            parsed,
+        case 'states':
+          return await answer(parseTitleRequest(title), (asked) =>
+            tmdb.accountStates(sessionId, asked),
           );
 
-          return http.json({ ok: true, data: null });
-        }
+        case 'mark':
+          return await answer(
+            parseMarkRequest({
+              ...title,
+              list: params.get('list'),
+              value: toBoolean(params.get('value')),
+            }),
+            async (asked) => {
+              // The lists need the account id, which the cookie does not keep.
+              const account = await tmdb.account(sessionId);
 
-        case 'watched-list': {
-          const parsed = parseWatchedListRequest({
-            page: Number(params.get('page')),
-            language: params.get('language'),
-          });
+              await tmdb.mark(sessionId, account.id, asked);
+            },
+          );
 
-          return parsed
-            ? http.json({
-                ok: true,
-                data: await watched.list(
-                  requireUserAccess(readAccess(http)),
-                  watchedListCache(http),
-                  parsed,
-                ),
-              })
-            : failWith('invalid-request');
-        }
+        case 'rate':
+        case 'unrate':
+          return await answer(
+            parseRateRequest({
+              ...title,
+              value: resource === 'rate' ? Number(params.get('value')) : null,
+            }),
+            (asked) => tmdb.rate(sessionId, asked),
+          );
+
+        case 'list':
+          return await answer(
+            parseAccountListRequest({
+              list: params.get('list'),
+              type: params.get('type'),
+              page: Number(params.get('page')),
+              language: params.get('language'),
+            }),
+            async (asked) => {
+              const account = await tmdb.account(sessionId);
+
+              return tmdb.accountList(sessionId, account.id, asked);
+            },
+          );
+
+        case 'recommendations':
+          return await answer(
+            parseRecommendationsRequest({
+              type: params.get('type'),
+              language: params.get('language'),
+            }),
+            (asked) => {
+              const { accessToken, accountObjectId } = user();
+
+              return tmdb.recommendations(accessToken, accountObjectId, asked);
+            },
+          );
+
+        case 'watched-state':
+          return await answer(parseTitleRequest(title), (asked) =>
+            watched.state(user(), watchedListCache(http), asked),
+          );
+
+        case 'watched-mark':
+          return await answer(
+            parseWatchedRequest({
+              ...title,
+              value: toBoolean(params.get('value')),
+              date: params.get('date'),
+              language: params.get('language'),
+            }),
+            (asked) => watched.mark(user(), watchedListCache(http), asked),
+          );
+
+        case 'watched-list':
+          return await answer(
+            parseWatchedListRequest({
+              page: Number(params.get('page')),
+              language: params.get('language'),
+            }),
+            (asked) => watched.list(user(), watchedListCache(http), asked),
+          );
 
         case 'watched-progress':
           return http.json({
             ok: true,
-            data: await watched.progress(
-              requireUserAccess(readAccess(http)),
-              episodesListCache(http),
-            ),
+            data: await watched.progress(user(), episodesListCache(http)),
           });
 
         case 'watched-save-progress': {
@@ -260,17 +209,9 @@ export function createWebAccount(options: WebAccountOptions) {
             language: params.get('language'),
           });
 
-          if (!parsed) {
-            return failWith('invalid-request');
-          }
-
-          await watched.saveProgress(
-            requireUserAccess(readAccess(http)),
-            episodesListCache(http),
-            parsed,
+          return await answer(parsed, (asked) =>
+            watched.saveProgress(user(), episodesListCache(http), asked),
           );
-
-          return http.json({ ok: true, data: null });
         }
 
         default:
@@ -293,5 +234,3 @@ export function createWebAccount(options: WebAccountOptions) {
     }
   };
 }
-
-export type WebAccount = ReturnType<typeof createWebAccount>;

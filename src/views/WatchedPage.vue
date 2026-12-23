@@ -1,7 +1,5 @@
 <script setup lang="ts">
   import { computed, watch } from 'vue';
-  import { useRoute, useRouter } from 'vue-router';
-  import { TMDB_PAGE_SIZE } from '@shared/api';
   import AppButton from '@/components/ui/AppButton.vue';
   import AppLoadingBar from '@/components/ui/AppLoadingBar.vue';
   import AppLoadMore from '@/components/ui/AppLoadMore.vue';
@@ -10,23 +8,16 @@
   import CardGridSkeleton from '@/components/Cards/CardGridSkeleton.vue';
   import CardViewPicker from '@/components/Cards/CardViewPicker.vue';
   import ContinueCard from '@/components/Home/ContinueCard.vue';
-  import { useGenresStore } from '@/stores/genres';
-  import { useSessionStore } from '@/stores/session';
   import { useWatchedStore } from '@/stores/watched';
+  import { useAccountPage } from '@/util/accountPage';
+  import { hasMorePages } from '@/util/pagedList';
   import { useInProgress } from '@/util/showProgress';
 
   const { t, locale } = useI18n();
-  const route = useRoute();
-  const router = useRouter();
   const watched = useWatchedStore();
-  const genres = useGenresStore();
-  const session = useSessionStore();
   const progress = useInProgress();
 
   const view = computed(() => watched.view);
-  const hasMore = computed(
-    () => view.value.page * TMDB_PAGE_SIZE < view.value.totalResults,
-  );
   // Told on the page instead, with what to do.
   const failed = computed(
     () =>
@@ -38,20 +29,7 @@
   // and on the TMDB website. What was shown stays until the answer comes.
   watch(locale, () => watched.loadPage(), { immediate: true });
 
-  watch([locale, () => view.value.results], () => genres.load(locale.value), {
-    immediate: true,
-  });
-
-  // Signed out here, in this window or because TMDB ended the session: to
-  // the sign in, which comes back here.
-  watch(
-    () => session.account,
-    (account) => {
-      if (!account) {
-        router.replace({ name: 'account', query: { next: route.fullPath } });
-      }
-    },
-  );
+  useAccountPage(() => view.value.results);
 </script>
 
 <template>
@@ -115,7 +93,7 @@
       <AppLoadMore
         :loading="view.loadingMore"
         :failed="view.moreFailed"
-        :has-more="hasMore"
+        :has-more="hasMorePages(view)"
         @more="watched.loadMore()"
       />
     </div>
